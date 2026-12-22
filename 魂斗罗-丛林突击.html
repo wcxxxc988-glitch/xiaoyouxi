@@ -213,11 +213,22 @@ var CHAR_DEFS = [
 
 /* ==================== 武器（刀 / 弓箭 / 枪） ==================== */
 var WEAPON_ORDER = ['knife','bow','gun'];
+/* dmg / bossDmg / pierce / clear 等字段只供「武器库」面板展示，
+   数值与 playerShoot 里的实际判定一一对应（改平衡时两处一起改） */
 var WEAPONS = {
-  knife:{ name:'刀',   cd:19, color:'#cfe9ff' },
-  bow:  { name:'弓箭', cd:27, color:'#9ef7d4' },
-  gun:  { name:'枪',   cd:9,  color:'#ffe08a' }
+  knife:{ name:'刀',   cd:19, color:'#cfe9ff',
+          dmg:7, bossDmg:5, pierce:false, clear:true,
+          tag:'近身 · 横扫', note:'扫中扇区内全部敌人，还能把飞来的敌弹直接劈掉' },
+  bow:  { name:'弓箭', cd:27, color:'#9ef7d4',
+          dmg:5, bossDmg:5, pierce:true, clear:false,
+          tag:'远程 · 穿透', note:'箭矢命中后不消失，一箭可贯穿一整排敌人' },
+  gun:  { name:'枪',   cd:9,  color:'#ffe08a',
+          dmg:2, bossDmg:2, pierce:false, clear:false,
+          tag:'远程 · 连发', note:'通用连发，吃补给可升级为机枪 / 散弹 / 激光' }
 };
+/* 武器库：出战武器 + 面板状态（标题页、暂停中都能打开） */
+var loadoutWeapon = 'gun';
+var armoryOpen = false, armorySel = 2;
 
 /* ==================== 装饰 ==================== */
 var bgTrees=[], decors=[], fgFerns=[], stars=[], fireflies=[];
@@ -262,6 +273,26 @@ var KEYMAP = {
   KeyJ:'jump', KeyX:'jump', Space:'jump'
 };
 window.addEventListener('keydown', function(e){
+  /* ---- 武器库：B 开 / 关（标题页、暂停中都能开） ---- */
+  if(e.code === 'KeyB'){
+    e.preventDefault();
+    audioInit();
+    if(armoryOpen){ closeArmory(); return; }
+    if(mode === 'title'){ openArmory(); return; }
+    if(mode === 'play'){ if(!paused) paused = true; openArmory(); return; }
+  }
+  if(armoryOpen){
+    e.preventDefault();
+    audioInit();
+    if(e.code==='Escape' || e.code==='KeyP'){ closeArmory(); return; }
+    if(e.code==='Digit1' || e.code==='Numpad1'){ armoryPick('knife'); return; }
+    if(e.code==='Digit2' || e.code==='Numpad2'){ armoryPick('bow'); return; }
+    if(e.code==='Digit3' || e.code==='Numpad3'){ armoryPick('gun'); return; }
+    if(e.code==='ArrowUp' || e.code==='KeyW' || e.code==='ArrowLeft' || e.code==='KeyA'){ armoryMove(-1); return; }
+    if(e.code==='ArrowDown' || e.code==='KeyS' || e.code==='ArrowRight' || e.code==='KeyD'){ armoryMove(1); return; }
+    if(e.code==='Enter' || e.code==='NumpadEnter' || e.code==='Space' || e.code==='KeyK' || e.code==='KeyJ'){ armoryEquip(); return; }
+    return;
+  }
   var k = KEYMAP[e.code];
   if(k){ K[k] = true; e.preventDefault(); }
   if(e.code==='Enter' || e.code==='NumpadEnter'){
@@ -315,9 +346,17 @@ function updateMoveVec(p){
 function onDown(e){
   audioInit();
   var p = toCanvas(e);
-  if(mode==='title' || mode==='gameover' || mode==='win'){
+  // 武器库打开时：点某一行＝当场装备，点右上角 ×＝关闭
+  if(armoryOpen){ armoryClick(p); return; }
+  if(mode==='title'){
+    if(inRect(p, titleArmoryBtn())){ openArmory(); return; }
     startGame(); return;
   }
+  if(mode==='gameover' || mode==='win'){
+    startGame(); return;
+  }
+  // 暂停面板上的「武器库」按钮
+  if(mode==='play' && paused && inRect(p, pauseArmoryBtn())){ openArmory(); return; }
   // 顶部武器槽可点（触屏换武器）
   if(p.y < 60){
     var slotsT = ['knife','bow','gun'];
@@ -341,7 +380,7 @@ function onUp(e){
   if(touchState.jump === e.pointerId){ touchState.jump = null; K.jump = false; }
   if(touchState.shoot === e.pointerId){ touchState.shoot = null; K.shoot = false; }
 }
-cvs.addEventListener('pointerdown', function(e){ cvs.setPointerCapture(e.pointerId); onDown(e); e.preventDefault(); });
+cvs.addEventListener('pointerdown', function(e){ try{ cvs.setPointerCapture(e.pointerId); }catch(err){} onDown(e); e.preventDefault(); });
 cvs.addEventListener('pointermove', function(e){ onMove(e); });
 cvs.addEventListener('pointerup', onUp);
 cvs.addEventListener('pointercancel', onUp);
@@ -368,16 +407,17 @@ function resetPlayer(){
   player.onGround = false; player.facing = 1; player.crouch = false;
   player.h = 46; player.aim = {x:1,y:0}; player.cooldown = 0;
   player.invuln = 90; player.alive = true; player.deathTimer = 0;
-  player.weapon = 'gun'; player.gun = 'N'; player.char = chosenChar;   // 沿用开局选的角色
+  player.weapon = loadoutWeapon; player.gun = 'N'; player.char = chosenChar;   // 沿用武器库 / 开局选的角色
   player.slash = 0; player.slashDir = 1;
   player.muzzle = 0; player.walkT = 0;
   player.lives = Infinity;   // 无限复活
 }
 
-/* 切换武器：1 刀 / 2 弓箭 / 3 枪，Q 循环 */
+/* 切换武器：1 刀 / 2 弓箭 / 3 枪，Q 循环（同时记入武器库的出战选择） */
 function setWeapon(w){
   if(!weaponExists(w) || player.weapon === w) return;
   player.weapon = w;
+  loadoutWeapon = w;
   player.cooldown = Math.max(player.cooldown, 6);
   spawnWeaponTip(w);
 }
@@ -2303,7 +2343,7 @@ function drawHUD(){
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(255,240,220,0.72)';
   ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
-  ctx.fillText('HI ' + hiScore + '   P 暂停   M 静音', W-18, 25);
+  ctx.fillText('HI ' + hiScore + '   B 武器库   P 暂停   M 静音', W-18, 25);
 
   // BOSS 血条
   if(boss && !boss.dead){
@@ -2685,7 +2725,7 @@ function drawTitle(){
   ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
   ctx.fillText('← → 移动    ↑ 抬枪    ↓ 蹲下 / 空中下射    K 攻击    J / X / 空格 跳跃', W/2, 362);
   ctx.fillStyle = '#ffb8dc';
-  ctx.fillText('1 刀 · 2 弓箭 · 3 枪（Q 切换）    P 暂停    M 静音    生命无限', W/2, 386);
+  ctx.fillText('1 刀 · 2 弓箭 · 3 枪（Q 切换）  B 武器库  P 暂停  M 静音  生命无限', W/2, 386);
 
   // ================= 角色小头像 =================
   function drawCharPortrait(px, py, cdef, active){
@@ -2785,6 +2825,332 @@ function drawTitle(){
   ctx.fillText('TOP ' + hiScore + '   //   NEO-JUNGLE 2087', W/2, 502);
   ctx.restore();
 
+  // ================= 武器库入口（右上角霓虹芯片） =================
+  var ab = titleArmoryBtn();
+  var abPulse = 0.55 + 0.45*Math.sin(frame*0.08);
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,4,22,0.86)';
+  roundRect(ab.x, ab.y, ab.w, ab.h, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(90,240,255,0.62)';
+  ctx.lineWidth = 1.4;
+  ctx.shadowColor = '#59e8ff';
+  ctx.shadowBlur = 8*abPulse;
+  roundRect(ab.x, ab.y, ab.w, ab.h, 4); ctx.stroke();
+  ctx.shadowBlur = 0;
+  cornerMarks(ab.x-2, ab.y-2, ab.w+4, ab.h+4, 9, 'rgba(255,42,140,0.75)', 1.6);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#d8f8ff';
+  ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
+  ctx.fillText('武 器 库', ab.x + ab.w*0.40, ab.y + ab.h/2);
+  ctx.fillStyle = '#ff7ad0';
+  ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.fillText('[B]', ab.x + ab.w*0.83, ab.y + ab.h/2 + 1);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/* ==================== 武器库（标题页 / 暂停中均可打开） ==================== */
+var ARMORY = { x:96, y:46, w:768, h:428, rowX:128, rowY:140, rowW:704, rowH:86, rowGap:10 };
+function titleArmoryBtn(){ return {x:W-214, y:24, w:178, h:34}; }
+function pauseArmoryBtn(){ return {x:W/2-132, y:H/2+30, w:264, h:38}; }
+function armoryCloseBtn(){ return {x:ARMORY.x+ARMORY.w-50, y:ARMORY.y+13, w:34, h:26}; }
+function inRect(p, r){ return p.x >= r.x && p.x <= r.x+r.w && p.y >= r.y && p.y <= r.y+r.h; }
+
+function openArmory(){
+  armoryOpen = true;
+  var i = WEAPON_ORDER.indexOf(loadoutWeapon);
+  armorySel = i < 0 ? 0 : i;
+  K.left=K.right=K.up=K.down=K.shoot=K.jump=false;
+  prevJump = false;
+  SFX.ready();
+}
+function closeArmory(){
+  armoryOpen = false;
+  K.left=K.right=K.up=K.down=K.shoot=K.jump=false;
+  prevJump = false;
+  SFX.ready();
+}
+function armoryMove(d){
+  armorySel = (armorySel + d + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+  SFX.ready();
+}
+/* 当场装备：标题页只改「要带出去的」，暂停中顺手换到手上 */
+function armoryPick(w){
+  if(!weaponExists(w)) return;
+  loadoutWeapon = w;
+  armorySel = WEAPON_ORDER.indexOf(w);
+  if(player.weapon !== w){
+    player.weapon = w;
+    player.cooldown = Math.max(player.cooldown, 6);
+    if(mode === 'play') spawnWeaponTip(w);
+  }
+  SFX.ready();
+}
+function armoryEquip(){ armoryPick(WEAPON_ORDER[armorySel]); }
+function armoryClick(p){
+  if(inRect(p, armoryCloseBtn())){ closeArmory(); return; }
+  for(var i=0;i<WEAPON_ORDER.length;i++){
+    var ry = ARMORY.rowY + i*(ARMORY.rowH + ARMORY.rowGap);
+    if(p.x >= ARMORY.rowX && p.x <= ARMORY.rowX+ARMORY.rowW && p.y >= ry && p.y <= ry+ARMORY.rowH){
+      armorySel = i;
+      armoryPick(WEAPON_ORDER[i]);
+      return;
+    }
+  }
+}
+/* 面板展示的五项属性（射速 = 60 / 冷却帧） */
+function armoryStats(wk){
+  var w = WEAPONS[wk];
+  return [
+    { label:'伤害', value:String(w.dmg),                    hot:true  },
+    { label:'冷却', value:w.cd + '帧',                       hot:false },
+    { label:'射速', value:(60/w.cd).toFixed(1) + '/s',      hot:false },
+    { label:'穿透', value:w.pierce ? '贯穿' : '—',           hot:w.pierce },
+    { label:'清弹', value:w.clear  ? '弹反' : '—',           hot:w.clear  }
+  ];
+}
+
+function cornerMarks(x,y,w,h,len,color,lw){
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw || 2;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(x, y+len); ctx.lineTo(x, y); ctx.lineTo(x+len, y);
+  ctx.moveTo(x+w-len, y); ctx.lineTo(x+w, y); ctx.lineTo(x+w, y+len);
+  ctx.moveTo(x+w, y+h-len); ctx.lineTo(x+w, y+h); ctx.lineTo(x+w-len, y+h);
+  ctx.moveTo(x+len, y+h); ctx.lineTo(x, y+h); ctx.lineTo(x, y+h-len);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* 三把武器的线性图标（画在当前 fillStyle / strokeStyle 上） */
+function drawWeaponIcon(wk, cx, cy, col, glow){
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = col; ctx.fillStyle = col;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if(glow){ ctx.shadowColor = col; ctx.shadowBlur = 10; }
+  if(wk === 'knife'){
+    ctx.beginPath();
+    ctx.moveTo(-13, 9); ctx.lineTo(9, -13); ctx.lineTo(14, -9); ctx.lineTo(-8, 12);
+    ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-11, 4); ctx.lineTo(-3, 12); ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(-9, 9); ctx.lineTo(-17, 17); ctx.stroke();
+  } else if(wk === 'bow'){
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(7, -16); ctx.quadraticCurveTo(-13, 0, 7, 16); ctx.stroke();
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(7, -16); ctx.lineTo(-3, 0); ctx.lineTo(7, 16); ctx.stroke();
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(12, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(17, 0); ctx.lineTo(9, -5); ctx.lineTo(9, 5); ctx.closePath(); ctx.fill();
+  } else {
+    ctx.fillRect(-14, -4, 20, 8);
+    ctx.fillRect(4, -2.6, 13, 5.2);
+    ctx.beginPath();
+    ctx.moveTo(-6, 4); ctx.lineTo(-1, 4); ctx.lineTo(-5, 13); ctx.lineTo(-10, 13);
+    ctx.closePath(); ctx.fill();
+    ctx.fillRect(-11, -8.5, 9, 4);
+    ctx.fillRect(17, -1, 3, 2);
+  }
+  ctx.restore();
+}
+
+function drawArmoryRow(wk, wd, x, y, w, h, sel, equipped){
+  /* 底板 */
+  ctx.save();
+  var bg = ctx.createLinearGradient(x, y, x, y+h);
+  if(sel){ bg.addColorStop(0,'rgba(58,10,66,0.95)'); bg.addColorStop(1,'rgba(12,4,26,0.96)'); }
+  else   { bg.addColorStop(0,'rgba(12,9,26,0.90)'); bg.addColorStop(1,'rgba(6,4,14,0.92)'); }
+  ctx.fillStyle = bg;
+  roundRect(x, y, w, h, 4); ctx.fill();
+
+  /* 卡内扫描线 + 左侧武器色光条 */
+  ctx.save();
+  roundRect(x, y, w, h, 4); ctx.clip();
+  ctx.globalAlpha = 0.14;
+  ctx.fillStyle = getScanPattern();
+  ctx.fillRect(x, y, w, h);
+  ctx.globalAlpha = sel ? 0.95 : 0.55;
+  ctx.fillStyle = wd.color;
+  ctx.fillRect(x, y+10, 3, h-20);
+  ctx.restore();
+
+  /* 霓虹边 */
+  if(sel){ ctx.shadowColor = '#ff2a8c'; ctx.shadowBlur = 16; }
+  ctx.strokeStyle = sel ? '#ff2a8c' : 'rgba(90,240,255,0.30)';
+  ctx.lineWidth = sel ? 2.2 : 1.2;
+  roundRect(x, y, w, h, 4); ctx.stroke();
+  ctx.restore();
+  if(sel){
+    ctx.save();
+    ctx.strokeStyle = 'rgba(89,232,255,0.50)';
+    ctx.lineWidth = 1;
+    roundRect(x+4, y+4, w-8, h-8, 3); ctx.stroke();
+    ctx.restore();
+    cornerMarks(x-2, y-2, w+4, h+4, 12, '#59e8ff', 2);
+  }
+
+  /* 图标 */
+  var icx = x + 42, icy = y + h/2;
+  ctx.save();
+  ctx.globalAlpha = sel ? 0.30 : 0.16;
+  ctx.fillStyle = wd.color;
+  ctx.beginPath(); ctx.arc(icx, icy, 26, 0, Math.PI*2); ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = sel ? wd.color : 'rgba(160,220,255,0.32)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(icx, icy, 26, 0, Math.PI*2); ctx.stroke();
+  ctx.restore();
+  drawWeaponIcon(wk, icx, icy, wd.color, sel);
+
+  /* 名称 / 定位 / 已装备 */
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  if(sel){ ctx.shadowColor = '#59e8ff'; ctx.shadowBlur = 10; }
+  ctx.fillStyle = sel ? '#ffffff' : 'rgba(200,240,255,0.78)';
+  ctx.font = 'bold 23px "Microsoft YaHei","PingFang SC",sans-serif';
+  ctx.fillText(wd.name, x+80, y+28);
+  ctx.restore();
+
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = sel ? 'rgba(255,168,214,0.90)' : 'rgba(150,200,230,0.50)';
+  ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+  ctx.fillText(wd.tag, x+80, y+50);
+  if(equipped){
+    ctx.fillStyle = '#ffcf4d';
+    ctx.font = 'bold 10.5px "Microsoft YaHei",sans-serif';
+    ctx.fillText('● 已装备', x+80, y+68);
+  }
+  ctx.restore();
+
+  /* 五列属性 */
+  var st = armoryStats(wk), colW = 100, startX = x + 196;
+  for(var i=0;i<st.length;i++){
+    var cx2 = startX + i*colW + colW/2;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = sel ? 'rgba(150,235,255,0.68)' : 'rgba(140,190,220,0.42)';
+    ctx.font = 'bold 10.5px "Microsoft YaHei",sans-serif';
+    ctx.fillText(st[i].label, cx2, y+27);
+    if(st[i].hot && sel){ ctx.shadowColor = '#ff2a8c'; ctx.shadowBlur = 8; }
+    ctx.fillStyle = st[i].hot
+      ? (sel ? '#ff9ad6' : 'rgba(255,140,203,0.72)')
+      : (sel ? '#ffffff' : 'rgba(215,240,255,0.62)');
+    ctx.font = 'bold 17px "Microsoft YaHei",sans-serif';
+    ctx.fillText(st[i].value, cx2, y+51);
+    ctx.restore();
+  }
+}
+
+function drawArmory(){
+  var A = ARMORY;
+  ctx.save();
+  /* 全屏压暗 */
+  ctx.fillStyle = 'rgba(3,1,10,0.87)';
+  ctx.fillRect(0,0,W,H);
+  var halo = ctx.createRadialGradient(W/2, A.y+70, 20, W/2, A.y+70, 520);
+  halo.addColorStop(0,'rgba(255,42,140,0.20)');
+  halo.addColorStop(0.45,'rgba(60,240,255,0.08)');
+  halo.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0,0,W,H);
+
+  /* 面板 */
+  ctx.save();
+  var pg = ctx.createLinearGradient(0, A.y, 0, A.y+A.h);
+  pg.addColorStop(0,'rgba(16,9,32,0.97)');
+  pg.addColorStop(0.5,'rgba(8,4,18,0.98)');
+  pg.addColorStop(1,'rgba(20,6,30,0.98)');
+  ctx.fillStyle = pg;
+  roundRect(A.x, A.y, A.w, A.h, 6); ctx.fill();
+  ctx.save();
+  roundRect(A.x, A.y, A.w, A.h, 6); ctx.clip();
+  ctx.globalAlpha = 0.10;
+  ctx.fillStyle = getScanPattern();
+  ctx.fillRect(A.x, A.y, A.w, A.h);
+  ctx.restore();
+  ctx.strokeStyle = '#ff2a8c';
+  ctx.lineWidth = 2;
+  ctx.shadowColor = '#ff2a8c';
+  ctx.shadowBlur = 20;
+  roundRect(A.x, A.y, A.w, A.h, 6); ctx.stroke();
+  ctx.shadowColor = '#59e8ff';
+  ctx.shadowBlur = 12;
+  ctx.strokeStyle = 'rgba(89,232,255,0.50)';
+  ctx.lineWidth = 1;
+  roundRect(A.x+5, A.y+5, A.w-10, A.h-10, 4); ctx.stroke();
+  ctx.restore();
+  cornerMarks(A.x-3, A.y-3, A.w+6, A.h+6, 18, 'rgba(89,232,255,0.90)', 2);
+
+  /* 头部 */
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(120,235,255,0.72)';
+  ctx.font = 'bold 12px "Courier New",monospace';
+  ctx.fillText('[ ARMORY // WEAPON_LOADOUT ]', W/2, A.y+22);
+  var tg = ctx.createLinearGradient(0, A.y+38, 0, A.y+80);
+  tg.addColorStop(0,'#ffffff');
+  tg.addColorStop(0.55,'#ccfbff');
+  tg.addColorStop(1,'#ff7ad0');
+  ctx.shadowColor = '#59e8ff';
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = tg;
+  ctx.font = 'bold 34px "Microsoft YaHei","PingFang SC",sans-serif';
+  ctx.fillText('武 器 库', W/2, A.y+58);
+  ctx.restore();
+
+  var dg = ctx.createLinearGradient(A.x+40, 0, A.x+A.w-40, 0);
+  dg.addColorStop(0,'rgba(255,42,140,0)');
+  dg.addColorStop(0.5,'rgba(255,42,140,0.75)');
+  dg.addColorStop(1,'rgba(255,42,140,0)');
+  ctx.fillStyle = dg;
+  ctx.fillRect(A.x+40, A.y+82, A.w-80, 1.4);
+
+  /* 三行武器 */
+  for(var i=0;i<WEAPON_ORDER.length;i++){
+    var wk = WEAPON_ORDER[i];
+    var ry = A.rowY + i*(A.rowH + A.rowGap);
+    drawArmoryRow(wk, WEAPONS[wk], A.rowX, ry, A.rowW, A.rowH, armorySel === i, loadoutWeapon === wk);
+  }
+
+  /* 底部说明：当前高亮武器的一句话 + 操作提示 */
+  var hiWk = WEAPON_ORDER[armorySel];
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,168,214,0.82)';
+  ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+  ctx.fillText(WEAPONS[hiWk].note + '　·　对 BOSS ' + WEAPONS[hiWk].bossDmg + ' 点', W/2, A.y+A.h-40);
+  ctx.fillStyle = 'rgba(160,230,255,0.55)';
+  ctx.font = 'bold 11.5px "Microsoft YaHei",sans-serif';
+  ctx.fillText('↑ ↓ 选择   1 / 2 / 3 或回车 装备   点击直接装备   B / ESC 返回', W/2, A.y+A.h-20);
+  ctx.restore();
+
+  /* 右上关闭 */
+  var cb = armoryCloseBtn();
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,42,140,0.75)';
+  ctx.lineWidth = 1.2;
+  roundRect(cb.x, cb.y, cb.w, cb.h, 3); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,168,214,0.90)';
+  ctx.font = 'bold 15px "Courier New",monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('×', cb.x+cb.w/2, cb.y+cb.h/2+1);
+  ctx.restore();
+
   ctx.restore();
 }
 
@@ -2833,18 +3199,36 @@ function drawOverlay(){
     ctx.font = 'bold 20px "Microsoft YaHei",sans-serif';
     ctx.fillText(touchUI ? '点击屏幕再战一次' : '按回车键再战一次', W/2, 380);
     ctx.restore();
-  } else if(paused && mode === 'play'){
+  } else if(paused && mode === 'play' && !armoryOpen){
     ctx.fillStyle = 'rgba(52,34,28,0.72)';
-    roundRect(W/2-180, H/2-70, 360, 140, 20); ctx.fill();
+    roundRect(W/2-200, H/2-104, 400, 208, 20); ctx.fill();
     ctx.strokeStyle = 'rgba(255,220,170,0.55)';
     ctx.lineWidth = 2;
-    roundRect(W/2-180, H/2-70, 360, 140, 20); ctx.stroke();
+    roundRect(W/2-200, H/2-104, 400, 208, 20); ctx.stroke();
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 46px "Microsoft YaHei",sans-serif';
-    ctx.fillText('暂 停', W/2, H/2-14);
+    ctx.fillText('暂 停', W/2, H/2-52);
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.font = 'bold 15px "Microsoft YaHei",sans-serif';
-    ctx.fillText('按 P 继续', W/2, H/2+40);
+    ctx.fillText('按 P 继续', W/2, H/2-8);
+    // 「武器库」按钮（键盘 B / 直接点这里）
+    var pb = pauseArmoryBtn();
+    ctx.save();
+    ctx.fillStyle = 'rgba(88,20,110,0.55)';
+    roundRect(pb.x, pb.y, pb.w, pb.h, 19); ctx.fill();
+    ctx.strokeStyle = '#ff2a8c';
+    ctx.lineWidth = 2;
+    ctx.shadowColor = '#ff2a8c';
+    ctx.shadowBlur = 14;
+    roundRect(pb.x, pb.y, pb.w, pb.h, 19); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffe6f6';
+    ctx.font = 'bold 16px "Microsoft YaHei",sans-serif';
+    ctx.fillText('武 器 库 · 换 武 器', W/2, pb.y + pb.h/2 + 1);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = 'bold 11px "Courier New",monospace';
+    ctx.fillText('PRESS  B  //  ARMORY', W/2, H/2+88);
   }
   ctx.restore();
 }
@@ -2867,6 +3251,7 @@ function render(){
     drawPickups();
     ctx.restore();
     drawTitle();
+    if(armoryOpen) drawArmory();
     return;
   }
 
@@ -2886,6 +3271,7 @@ function render(){
     drawTouchUI();
   }
   if(mode === 'gameover' || mode === 'win' || (paused && mode === 'play')) drawOverlay();
+  if(armoryOpen) drawArmory();
 }
 
 /* ==================== 主循环 ==================== */
