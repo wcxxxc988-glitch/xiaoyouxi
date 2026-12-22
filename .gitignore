@@ -1,0 +1,27 @@
+# ---- 系统与资源管理器 ----
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# ---- 编辑器 / IDE ----
+.vscode/
+.idea/
+*.swp
+*~
+
+# ---- 临时与日志 ----
+*.log
+*.tmp
+*.bak
+~$*
+
+# ---- 依赖与构建产物 ----
+node_modules/
+dist/
+build/
+.cache/
+
+# ---- 打包产物 ----
+*.zip
