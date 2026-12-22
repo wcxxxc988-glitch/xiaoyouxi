@@ -196,6 +196,29 @@ var PICKUP_DEFS = [
 ];
 var WEAPON_NAME = {N:'普通', M:'机枪', S:'散弹', L:'激光'};
 
+/* ==================== 角色（开局选人） ==================== */
+var chosenChar = 0;
+var CHAR_DEFS = [
+  { id:'rin', label:'1', name:'凛', tag:'红夹克 · 均衡型', spd:3.7, jump:12.2,
+    col:{ jacket:'#ff4d5a', jacketDark:'#d03240', collar:'#ffe9ee', chest:'#7fdcff',
+          scarf:'#ffcf4d', scarfDark:'#ffb238', hair:'#2b2340', hairHi:'rgba(130,170,255,0.55)',
+          pants:'#2f3b6b', pantsHi:'#4a5a94', boot:'#232a44', skin:'#ffd9b5', eye:'#2b3a7a',
+          accent:'#ff6b7a' } },
+  { id:'lan', label:'2', name:'岚', tag:'蓝风衣 · 敏捷型', spd:4.05, jump:12.9,
+    col:{ jacket:'#4a86e8', jacketDark:'#2f5fa8', collar:'#eaf4ff', chest:'#9ef7d4',
+          scarf:'#ffe08a', scarfDark:'#ffc44d', hair:'#c2683f', hairHi:'rgba(255,196,140,0.6)',
+          pants:'#2b3550', pantsHi:'#46557a', boot:'#1d2438', skin:'#ffe0c2', eye:'#1f6b74',
+          accent:'#6fb0ff' } }
+];
+
+/* ==================== 武器（刀 / 弓箭 / 枪） ==================== */
+var WEAPON_ORDER = ['knife','bow','gun'];
+var WEAPONS = {
+  knife:{ name:'刀',   cd:19, color:'#cfe9ff' },
+  bow:  { name:'弓箭', cd:27, color:'#9ef7d4' },
+  gun:  { name:'枪',   cd:9,  color:'#ffe08a' }
+};
+
 /* ==================== 装饰 ==================== */
 var bgTrees=[], decors=[], fgFerns=[], stars=[], fireflies=[];
 function buildDecor(){
@@ -247,6 +270,17 @@ window.addEventListener('keydown', function(e){
     if(mode==='title' || mode==='gameover' || mode==='win'){ startGame(); }
     else if(mode==='play' && paused){ paused = false; }
   }
+  // 标题页选角色 / 游戏中换武器
+  if(mode === 'title'){
+    if(e.code==='Digit1' || e.code==='Numpad1'){ chosenChar = 0; e.preventDefault(); }
+    if(e.code==='Digit2' || e.code==='Numpad2'){ chosenChar = 1; e.preventDefault(); }
+    if(e.code==='KeyC'){ chosenChar = 1 - chosenChar; e.preventDefault(); }
+  } else if(mode === 'play' && !paused){
+    if(e.code==='Digit1' || e.code==='Numpad1'){ setWeapon('knife'); e.preventDefault(); }
+    if(e.code==='Digit2' || e.code==='Numpad2'){ setWeapon('bow'); e.preventDefault(); }
+    if(e.code==='Digit3' || e.code==='Numpad3'){ setWeapon('gun'); e.preventDefault(); }
+    if(e.code==='KeyQ'){ cycleWeapon(); e.preventDefault(); }
+  }
   if(e.code==='KeyP' || e.code==='Escape'){ if(mode==='play'){ paused = !paused; } }
   if(e.code==='KeyM'){ muted = !muted; if(master) master.gain.value = muted?0:0.55; }
   if(e.code==='KeyR' && mode==='play'){ startGame(); }
@@ -284,6 +318,14 @@ function onDown(e){
   if(mode==='title' || mode==='gameover' || mode==='win'){
     startGame(); return;
   }
+  // 顶部武器槽可点（触屏换武器）
+  if(p.y < 60){
+    var slotsT = ['knife','bow','gun'];
+    for(var si=0; si<3; si++){
+      var sx0 = 452 + si*86;
+      if(p.x >= sx0 && p.x <= sx0+78){ setWeapon(slotsT[si]); return; }
+    }
+  }
   if(dist(p,BTN_JUMP) < BTN_JUMP.r+16){ touchState.jump = e.pointerId; K.jump = true; return; }
   if(dist(p,BTN_SHOT) < BTN_SHOT.r+16){ touchState.shoot = e.pointerId; K.shoot = true; return; }
   if(dist(p,DPAD) < DPAD.r+40){ touchState.move = e.pointerId; updateMoveVec(p); }
@@ -317,7 +359,8 @@ var player = {
   x:80, y:380, w:22, h:46,
   vx:0, vy:0, onGround:false, facing:1, crouch:false,
   aim:{x:1,y:0}, cooldown:0, invuln:0, alive:true, deathTimer:0,
-  lives: Infinity, weapon:'N', muzzle:0, mx:0, my:0, walkT:0
+  lives: Infinity, weapon:'gun', gun:'N', char:0, slash:0, slashDir:1,
+  muzzle:0, mx:0, my:0, walkT:0
 };
 
 function resetPlayer(){
@@ -325,8 +368,28 @@ function resetPlayer(){
   player.onGround = false; player.facing = 1; player.crouch = false;
   player.h = 46; player.aim = {x:1,y:0}; player.cooldown = 0;
   player.invuln = 90; player.alive = true; player.deathTimer = 0;
-  player.weapon = 'N'; player.muzzle = 0; player.walkT = 0;
+  player.weapon = 'gun'; player.gun = 'N'; player.char = chosenChar;   // 沿用开局选的角色
+  player.slash = 0; player.slashDir = 1;
+  player.muzzle = 0; player.walkT = 0;
   player.lives = Infinity;   // 无限复活
+}
+
+/* 切换武器：1 刀 / 2 弓箭 / 3 枪，Q 循环 */
+function setWeapon(w){
+  if(!weaponExists(w) || player.weapon === w) return;
+  player.weapon = w;
+  player.cooldown = Math.max(player.cooldown, 6);
+  spawnWeaponTip(w);
+}
+function weaponExists(w){ return WEAPON_ORDER.indexOf(w) >= 0; }
+function cycleWeapon(){
+  var i = WEAPON_ORDER.indexOf(player.weapon);
+  setWeapon(WEAPON_ORDER[(i+1) % WEAPON_ORDER.length]);
+}
+function spawnWeaponTip(w){
+  if(mode !== 'play') return;
+  addText(player.x + player.w/2, player.y - 18, WEAPONS[w].name, WEAPONS[w].color);
+  spark(player.x + player.w/2, player.y + player.h*0.4, WEAPONS[w].color, 4);
 }
 
 function startGame(){
@@ -397,14 +460,67 @@ function respawn(){
 
 function playerShoot(){
   var p = player;
-  var rate = p.weapon==='M' ? 4 : (p.weapon==='S' ? 13 : (p.weapon==='L' ? 12 : 9));
-  p.cooldown = rate;
   var ax = p.aim.x, ay = p.aim.y;
   var sx = p.x + p.w/2 + p.facing*3;
   var sy = p.crouch ? p.y + 12 : p.y + 15;
   var mx = sx + ax*18, my = sy + ay*18;
-  p.muzzle = 5; p.mx = mx; p.my = my;
 
+  /* ---------- 刀：近身横扫，能弹开敌弹 ---------- */
+  if(p.weapon === 'knife'){
+    p.cooldown = WEAPONS.knife.cd;
+    p.slash = 10; p.slashDir = p.facing;
+    SFX.laser();
+    var cx = p.x + p.w/2 + p.facing*27;
+    var cy = p.y + p.h*0.45;
+    var reach = 36, hitAny = false;
+    for(var j=enemies.length-1;j>=0;j--){
+      var e = enemies[j];
+      var ex = e.x + e.w/2, ey = e.y + e.h/2;
+      if((ex - (p.x + p.w/2)) * p.facing > -10 &&
+         Math.abs(ex - cx) < reach + e.w/2 && Math.abs(ey - cy) < 24 + e.h/2){
+        e.hp -= 7; e.flash = 7;
+        spark(ex, ey, '#dff6ff', 7);
+        if(e.hp <= 0) killEnemy(e, j);
+        hitAny = true;
+      }
+    }
+    if(boss && !boss.dead){
+      var bc = boss.core;
+      if(Math.abs(bc.x - cx) < 42 && Math.abs(bc.y - cy) < 48){
+        boss.hp -= 5; boss.flash = 7; boss.hurtT = 8;
+        spark(bc.x, bc.y, '#ffd76a', 6); SFX.bosshit();
+        if(boss.hp <= 0) defeatBoss();
+        hitAny = true;
+      }
+    }
+    for(var k=ebullets.length-1;k>=0;k--){
+      var eb = ebullets[k];
+      if(!eb) continue;
+      if(Math.abs(eb.x - cx) < reach + 12 && Math.abs(eb.y - cy) < 34){
+        spark(eb.x, eb.y, '#ffe08a', 5);
+        ebullets.splice(k,1);
+      }
+    }
+    if(hitAny) shake = Math.max(shake, 3);
+    return;
+  }
+
+  /* ---------- 弓箭：穿透箭矢 ---------- */
+  if(p.weapon === 'bow'){
+    p.cooldown = WEAPONS.bow.cd;
+    p.muzzle = 4; p.mx = mx; p.my = my;
+    bullets.push({
+      x:mx, y:my, vx:ax*10.8, vy:ay*10.8,
+      dmg:5, pierce:true, kind:'arrow', life:140,
+      ang: Math.atan2(ay,ax)
+    });
+    SFX.laser();
+    spark(mx, my, '#d7f6ff', 3);
+    return;
+  }
+
+  /* ---------- 枪：连发，吃补给强化 ---------- */
+  p.muzzle = 5; p.mx = mx; p.my = my;
   function add(vx,vy,opt){
     bullets.push({
       x:mx, y:my, vx:vx, vy:vy,
@@ -413,20 +529,24 @@ function playerShoot(){
       ang: Math.atan2(vy,vx)
     });
   }
-  if(p.weapon==='S'){
+  if(p.gun === 'S'){
+    p.cooldown = 13;
     var base = Math.atan2(ay,ax);
     for(var i=-2;i<=2;i++){
       var a = base + i*0.15;
       add(Math.cos(a)*11.5, Math.sin(a)*11.5, {dmg:2, kind:'s'});
     }
     SFX.shoot();
-  } else if(p.weapon==='L'){
+  } else if(p.gun === 'L'){
+    p.cooldown = 12;
     add(ax*21, ay*21, {dmg:3, pierce:true, kind:'l'});
     SFX.laser();
-  } else if(p.weapon==='M'){
+  } else if(p.gun === 'M'){
+    p.cooldown = 4;
     add(ax*14, ay*14, {dmg:2, kind:'m'});
     SFX.shoot();
   } else {
+    p.cooldown = 9;
     add(ax*13.5, ay*13.5, {dmg:2, kind:'n'});
     SFX.shoot();
   }
@@ -481,14 +601,15 @@ function updatePlayer(){
     if(!blocked){ p.crouch = false; p.h = 46; p.y -= 18; }
   }
 
-  var spd = 3.7;
+  var CH = CHAR_DEFS[p.char] || CHAR_DEFS[0];
+  var spd = CH.spd;
   if(p.crouch) mvx = 0;
   p.vx = mvx * spd;
   if(mvx !== 0){ p.facing = mvx > 0 ? 1 : -1; p.walkT += 0.25; }
 
   // 跳跃
   if(K.jump && !prevJump && p.onGround){
-    p.vy = -12.2; p.onGround = false; SFX.jump();
+    p.vy = -CH.jump; p.onGround = false; SFX.jump();
   }
 
   // 八向瞄准
@@ -517,6 +638,7 @@ function updatePlayer(){
   if(p.y > H + 70){ killPlayer(); return; }
 
   if(p.cooldown > 0) p.cooldown--;
+  if(p.slash > 0) p.slash--;
   if(K.shoot && p.cooldown <= 0) playerShoot();
 }
 
@@ -760,7 +882,7 @@ function updatePickups(){
     var py = p.y + Math.sin(p.bob)*5;
     if(player.alive && Math.abs((p.x)-(player.x+player.w/2)) < 26 &&
        Math.abs(py-(player.y+player.h/2)) < 34){
-      player.weapon = p.t;
+      player.gun = p.t; player.weapon = 'gun';
       score += 200;
       addText(p.x, py-16, WEAPON_NAME[p.t] + ' GET!', '#ffe9a3');
       spark(p.x, py, '#9df5c4', 12);
@@ -1257,10 +1379,12 @@ function drawPlayer(){
   if(!p.alive) return;
   if(p.invuln > 0 && Math.floor(p.invuln/5) % 2 === 0) return;
 
+  var C = (CHAR_DEFS[p.char] || CHAR_DEFS[0]).col;
+  var w = p.weapon;
   var bx = p.x + p.w/2 - camX;
   var by = p.y + p.h;
 
-  // 地面投影（动漫：清晰椭圆 + 渐变）
+  // 地面投影
   if(p.onGround){
     ctx.save();
     var sg = ctx.createRadialGradient(bx, by-2, 2, bx, by-2, 18);
@@ -1275,190 +1399,16 @@ function drawPlayer(){
   ctx.translate(bx, by);
   ctx.scale(p.facing, 1);
   ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-  if(p.crouch){
-    /* ---------- 卧姿（趴射） ---------- */
-    // 围巾尾
-    ctx.fillStyle = '#ffcf4d';
-    ctx.beginPath();
-    ctx.moveTo(-10,-16);
-    ctx.quadraticCurveTo(-22,-20,-30,-14);
-    ctx.lineTo(-26,-9);
-    ctx.quadraticCurveTo(-18,-13,-10,-11);
-    ctx.closePath(); ctx.fill();
-    // 身体（红夹克）
-    ctx.fillStyle = '#ff4d5a';
-    ctx.beginPath();
-    ctx.moveTo(-16,-17); ctx.lineTo(9,-17); ctx.lineTo(11,-6); ctx.lineTo(-16,-6);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#d03240';
-    ctx.fillRect(-16,-9,27,3);
-    // 腿
-    ctx.fillStyle = '#2f3b6b';
-    ctx.fillRect(-18,-7,13,6);
-    ctx.fillStyle = '#232a44';
-    ctx.fillRect(-20,-6,7,6);
-    // 腰带
-    ctx.fillStyle = '#ffcf4d';
-    ctx.fillRect(-4,-17,4,11);
-    // 头
-    ctx.fillStyle = '#ffd9b5';
-    ctx.beginPath(); ctx.arc(12,-22,8.5,0,Math.PI*2); ctx.fill();
-    // 头发
-    ctx.fillStyle = '#2b2340';
-    ctx.beginPath();
-    ctx.moveTo(4,-22);
-    ctx.lineTo(2,-30); ctx.lineTo(8,-27);
-    ctx.lineTo(10,-33); ctx.lineTo(15,-26);
-    ctx.lineTo(20,-30); ctx.lineTo(21,-21);
-    ctx.quadraticCurveTo(14,-26,4,-22);
-    ctx.closePath(); ctx.fill();
-    // 眼
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.ellipse(16,-22,3,3.4,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#2b3a7a';
-    ctx.beginPath(); ctx.ellipse(16.6,-22,1.8,2.5,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(15.9,-23.4,0.9,0,Math.PI*2); ctx.fill();
-    // 枪
-    ctx.save();
-    ctx.translate(18,-20);
-    ctx.fillStyle = '#ffd9b5';
-    ctx.fillRect(-2,-2.6,7,5.2);
-    ctx.fillStyle = '#3a4668';
-    ctx.fillRect(4,-3.2,20,6.4);
-    ctx.fillStyle = '#7fe6ff';
-    ctx.fillRect(6,-1,15,2);
-    ctx.fillStyle = '#cfe9ff';
-    ctx.fillRect(22,-2.2,5,4.4);
-    ctx.strokeStyle = 'rgba(20,30,56,0.75)';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(4,-3.2,20,6.4);
-    ctx.restore();
-    // 轮廓
-    ctx.strokeStyle = 'rgba(60,26,40,0.5)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-16,-17); ctx.lineTo(9,-17); ctx.lineTo(11,-6); ctx.lineTo(-16,-6);
-    ctx.stroke();
-  } else {
-    /* ---------- 站姿 / 跑姿 ---------- */
-    var legPhase = p.onGround && Math.abs(p.vx) > 0.1 ? Math.sin(p.walkT) : 0;
-    var lp1 = Math.max(0, legPhase)*3.4, lp2 = Math.max(0, -legPhase)*3.4;
+  if(p.crouch) drawPlayerCrouch(p, C, w);
+  else drawPlayerStand(p, C, w);
 
-    // 围巾（跟在身后飘）
-    ctx.fillStyle = '#ffcf4d';
-    ctx.beginPath();
-    ctx.moveTo(-4,-40);
-    ctx.quadraticCurveTo(-18 - Math.sin(p.walkT*0.9)*5, -44 + Math.sin(p.walkT)*3, -30, -34);
-    ctx.lineTo(-26,-43);
-    ctx.quadraticCurveTo(-14,-43,-4,-46);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#ffb238';
-    ctx.beginPath();
-    ctx.moveTo(-10,-42);
-    ctx.quadraticCurveTo(-20,-44,-28,-37);
-    ctx.lineTo(-24,-41);
-    ctx.quadraticCurveTo(-16,-42,-10,-42);
-    ctx.closePath(); ctx.fill();
-
-    // 腿（藏青裤 + 深色靴）
-    ctx.fillStyle = '#2f3b6b';
-    ctx.fillRect(-8,-19+lp1,7,14-lp1*0.35);
-    ctx.fillRect(1,-19+lp2,7,14-lp2*0.35);
-    ctx.fillStyle = '#4a5a94';
-    ctx.fillRect(-8,-19+lp1,3,12);
-    ctx.fillStyle = '#232a44';
-    ctx.fillRect(-9,-7+lp1,9,7);
-    ctx.fillRect(0,-7+lp2,9,7);
-
-    // 躯干：红色夹克
-    ctx.fillStyle = '#ff4d5a';
-    ctx.fillRect(-7,-37,15,19);
-    ctx.fillStyle = '#d03240';
-    ctx.fillRect(-7,-37,5,19);           // 背光侧
-    ctx.fillStyle = '#ffe9ee';
-    ctx.fillRect(-6,-37,13,4);           // 白领
-    ctx.fillStyle = '#ffcf4d';
-    ctx.fillRect(-7,-22,15,3);           // 腰带
-    ctx.fillStyle = '#7fdcff';
-    ctx.fillRect(2,-33,4,6);             // 胸前反光片
-
-    // 头（偏大，动漫比例）
-    ctx.fillStyle = '#ffd9b5';
-    ctx.beginPath(); ctx.arc(1,-47,8.6,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = 'rgba(222,150,120,0.45)';
-    ctx.beginPath(); ctx.arc(1,-47,8.6,Math.PI*0.55,Math.PI*1.15); ctx.fill();
-
-    // 头发（黑发 + 蓝色高光，发梢尖锐）
-    ctx.fillStyle = '#2b2340';
-    ctx.beginPath();
-    ctx.moveTo(-8.5,-46);
-    ctx.lineTo(-10,-56); ctx.lineTo(-5,-52);
-    ctx.lineTo(-4,-60); ctx.lineTo(1.5,-53);
-    ctx.lineTo(5,-61); ctx.lineTo(7,-52);
-    ctx.lineTo(11.5,-54); ctx.lineTo(9.6,-45);
-    ctx.quadraticCurveTo(2,-49,-8.5,-46);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(130,170,255,0.55)';
-    ctx.beginPath();
-    ctx.moveTo(-5,-53); ctx.lineTo(0.5,-49); ctx.lineTo(-2,-46.5);
-    ctx.closePath(); ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(4,-52); ctx.lineTo(7.5,-48); ctx.lineTo(5,-47);
-    ctx.closePath(); ctx.fill();
-
-    // 眼睛（大眼 + 高光）
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.ellipse(5,-45.5,3.3,3.9,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#2b3a7a';
-    ctx.beginPath(); ctx.ellipse(5.8,-45.5,1.9,2.8,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#7fd6ff';
-    ctx.beginPath(); ctx.ellipse(5.8,-44.2,1.1,1.2,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(4.9,-47,1.05,0,Math.PI*2); ctx.fill();
-    // 眉
-    ctx.strokeStyle = '#2b2340';
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(2.6,-50.2); ctx.lineTo(7.6,-49.4); ctx.stroke();
-    // 嘴
-    ctx.strokeStyle = 'rgba(150,80,80,0.8)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(6.4,-41.6); ctx.lineTo(8.6,-42); ctx.stroke();
-
-    // 手臂与枪（八向瞄准）
-    var ang = Math.atan2(p.aim.y, p.aim.x * p.facing);
-    ctx.save();
-    ctx.translate(2, -32);
-    ctx.rotate(ang);
-    ctx.fillStyle = '#ffd9b5';
-    ctx.fillRect(0,-3.4,11,6.8);
-    ctx.strokeStyle = 'rgba(90,60,50,0.45)';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(0,-3.4,11,6.8);
-    // 枪身
-    ctx.fillStyle = '#3a4668';
-    ctx.beginPath();
-    ctx.moveTo(9,-3.6); ctx.lineTo(27,-3.6); ctx.lineTo(29,-1.2); ctx.lineTo(29,2.2); ctx.lineTo(9,3.6);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#7fe6ff';
-    ctx.fillRect(11,-1,15,2);
-    ctx.fillStyle = '#cfe9ff';
-    ctx.fillRect(26,-2.4,5,4.8);
-    ctx.fillStyle = '#5a6d94';
-    ctx.fillRect(13,3,5,4.5);
-    ctx.strokeStyle = 'rgba(20,30,56,0.8)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(9,-3.6); ctx.lineTo(27,-3.6); ctx.lineTo(29,-1.2); ctx.lineTo(29,2.2); ctx.lineTo(9,3.6);
-    ctx.stroke();
-    ctx.restore();
-  }
+  if(p.slash > 0) drawSlashFx(p);
   ctx.restore();
 
   // 枪口闪光（动漫：星形 + 光圈）
-  if(p.muzzle > 0){
+  if(p.muzzle > 0 && w === 'gun'){
     var mx = p.mx - camX, my = p.my;
     ctx.save();
     ctx.globalAlpha = p.muzzle / 5;
@@ -1476,6 +1426,260 @@ function drawPlayer(){
     ctx.closePath(); ctx.fill();
     ctx.restore();
   }
+}
+
+/* 站姿 / 跑姿（配色随角色变化） */
+function drawPlayerStand(p, C, w){
+  var legPhase = p.onGround && Math.abs(p.vx) > 0.1 ? Math.sin(p.walkT) : 0;
+  var lp1 = Math.max(0, legPhase)*3.4, lp2 = Math.max(0, -legPhase)*3.4;
+
+  // 围巾（身后飘）
+  ctx.fillStyle = C.scarf;
+  ctx.beginPath();
+  ctx.moveTo(-4,-40);
+  ctx.quadraticCurveTo(-18 - Math.sin(p.walkT*0.9)*5, -44 + Math.sin(p.walkT)*3, -30, -34);
+  ctx.lineTo(-26,-43);
+  ctx.quadraticCurveTo(-14,-43,-4,-46);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = C.scarfDark;
+  ctx.beginPath();
+  ctx.moveTo(-10,-42);
+  ctx.quadraticCurveTo(-20,-44,-28,-37);
+  ctx.lineTo(-24,-41);
+  ctx.quadraticCurveTo(-16,-42,-10,-42);
+  ctx.closePath(); ctx.fill();
+
+  // 腿
+  ctx.fillStyle = C.pants;
+  ctx.fillRect(-8,-19+lp1,7,14-lp1*0.35);
+  ctx.fillRect(1,-19+lp2,7,14-lp2*0.35);
+  ctx.fillStyle = C.pantsHi;
+  ctx.fillRect(-8,-19+lp1,3,12);
+  ctx.fillStyle = C.boot;
+  ctx.fillRect(-9,-7+lp1,9,7);
+  ctx.fillRect(0,-7+lp2,9,7);
+
+  // 躯干
+  ctx.fillStyle = C.jacket;
+  ctx.fillRect(-7,-37,15,19);
+  ctx.fillStyle = C.jacketDark;
+  ctx.fillRect(-7,-37,5,19);
+  ctx.fillStyle = C.collar;
+  ctx.fillRect(-6,-37,13,4);
+  ctx.fillStyle = C.scarf;
+  ctx.fillRect(-7,-22,15,3);
+  ctx.fillStyle = C.chest;
+  ctx.fillRect(2,-33,4,6);
+
+  // 头
+  ctx.fillStyle = C.skin;
+  ctx.beginPath(); ctx.arc(1,-47,8.6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(206,136,116,0.32)';
+  ctx.beginPath(); ctx.arc(1,-47,8.6,Math.PI*0.55,Math.PI*1.15); ctx.fill();
+
+  // 头发
+  ctx.fillStyle = C.hair;
+  ctx.beginPath();
+  ctx.moveTo(-8.5,-46);
+  ctx.lineTo(-10,-56); ctx.lineTo(-5,-52);
+  ctx.lineTo(-4,-60); ctx.lineTo(1.5,-53);
+  ctx.lineTo(5,-61); ctx.lineTo(7,-52);
+  ctx.lineTo(11.5,-54); ctx.lineTo(9.6,-45);
+  ctx.quadraticCurveTo(2,-49,-8.5,-46);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = C.hairHi;
+  ctx.beginPath(); ctx.moveTo(-5,-53); ctx.lineTo(0.5,-49); ctx.lineTo(-2,-46.5); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(4,-52); ctx.lineTo(7.5,-48); ctx.lineTo(5,-47); ctx.closePath(); ctx.fill();
+
+  // 马尾（角色 2）
+  if(p.char === 1){
+    ctx.fillStyle = C.hair;
+    ctx.beginPath();
+    ctx.moveTo(-7,-52);
+    ctx.quadraticCurveTo(-22,-50 + Math.sin(p.walkT*1.1)*3, -27,-34);
+    ctx.quadraticCurveTo(-16,-42,-6,-46);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.hairHi;
+    ctx.beginPath();
+    ctx.moveTo(-10,-49);
+    ctx.quadraticCurveTo(-19,-45,-23,-37);
+    ctx.quadraticCurveTo(-17,-43,-9,-46);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // 眼睛
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.ellipse(5,-45.5,3.3,3.9,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = C.eye;
+  ctx.beginPath(); ctx.ellipse(5.8,-45.5,1.9,2.8,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#7fd6ff';
+  ctx.beginPath(); ctx.ellipse(5.8,-44.2,1.1,1.2,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(4.9,-47,1.05,0,Math.PI*2); ctx.fill();
+  // 眉
+  ctx.strokeStyle = C.hair;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(2.6,-50.2); ctx.lineTo(7.6,-49.4); ctx.stroke();
+  // 嘴
+  ctx.strokeStyle = 'rgba(150,80,80,0.8)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(6.4,-41.6); ctx.lineTo(8.6,-42); ctx.stroke();
+
+  drawPlayerArm(p, C, w, 2, -32);
+}
+
+/* 卧姿（趴射） */
+function drawPlayerCrouch(p, C, w){
+  // 围巾尾
+  ctx.fillStyle = C.scarf;
+  ctx.beginPath();
+  ctx.moveTo(-10,-16);
+  ctx.quadraticCurveTo(-22,-20,-30,-14);
+  ctx.lineTo(-26,-9);
+  ctx.quadraticCurveTo(-18,-13,-10,-11);
+  ctx.closePath(); ctx.fill();
+  // 身体
+  ctx.fillStyle = C.jacket;
+  ctx.beginPath();
+  ctx.moveTo(-16,-17); ctx.lineTo(9,-17); ctx.lineTo(11,-6); ctx.lineTo(-16,-6);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = C.jacketDark;
+  ctx.fillRect(-16,-9,27,3);
+  // 腿
+  ctx.fillStyle = C.pants;
+  ctx.fillRect(-18,-7,13,6);
+  ctx.fillStyle = C.boot;
+  ctx.fillRect(-20,-6,7,6);
+  // 腰带
+  ctx.fillStyle = C.scarf;
+  ctx.fillRect(-4,-17,4,11);
+  // 头
+  ctx.fillStyle = C.skin;
+  ctx.beginPath(); ctx.arc(12,-22,8.5,0,Math.PI*2); ctx.fill();
+  // 头发
+  ctx.fillStyle = C.hair;
+  ctx.beginPath();
+  ctx.moveTo(4,-22);
+  ctx.lineTo(2,-30); ctx.lineTo(8,-27);
+  ctx.lineTo(10,-33); ctx.lineTo(15,-26);
+  ctx.lineTo(20,-30); ctx.lineTo(21,-21);
+  ctx.quadraticCurveTo(14,-26,4,-22);
+  ctx.closePath(); ctx.fill();
+  if(p.char === 1){
+    ctx.beginPath();
+    ctx.moveTo(5,-26);
+    ctx.quadraticCurveTo(-6,-30,-12,-22);
+    ctx.lineTo(-4,-19);
+    ctx.quadraticCurveTo(1,-24,5,-24);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = C.hairHi;
+  ctx.beginPath(); ctx.moveTo(9,-29); ctx.lineTo(13,-25); ctx.lineTo(10,-24); ctx.closePath(); ctx.fill();
+  // 眼
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.ellipse(16,-22,3,3.4,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = C.eye;
+  ctx.beginPath(); ctx.ellipse(16.6,-22,1.8,2.5,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(15.9,-23.4,0.9,0,Math.PI*2); ctx.fill();
+  // 轮廓
+  ctx.strokeStyle = 'rgba(60,26,40,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-16,-17); ctx.lineTo(9,-17); ctx.lineTo(11,-6); ctx.lineTo(-16,-6);
+  ctx.stroke();
+
+  drawPlayerArm(p, C, w, 10, -20);
+}
+
+/* 手臂 + 武器（随八向瞄准旋转） */
+function drawPlayerArm(p, C, w, ox, oy){
+  var ang = Math.atan2(p.aim.y, p.aim.x * p.facing);
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.rotate(ang);
+
+  // 手臂
+  ctx.fillStyle = C.skin;
+  ctx.fillRect(0,-3.4,11,6.8);
+  ctx.strokeStyle = 'rgba(90,60,50,0.45)';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(0,-3.4,11,6.8);
+
+  if(w === 'knife'){
+    /* 刀：短刃 + 金护手 */
+    ctx.fillStyle = '#6b4a2f';
+    ctx.fillRect(8,-2.4,9,4.8);
+    ctx.fillStyle = '#ffcf4d';
+    ctx.fillRect(16,-5,3.2,10);
+    ctx.beginPath();
+    ctx.moveTo(19,-3);
+    ctx.lineTo(37,-1.4);
+    ctx.lineTo(40,0);
+    ctx.lineTo(37,1.6);
+    ctx.lineTo(19,3);
+    ctx.closePath();
+    ctx.fillStyle = '#eef7ff';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(90,130,170,0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(140,220,255,0.9)';
+    ctx.fillRect(21,-0.7,14,1.4);
+  } else if(w === 'bow'){
+    /* 弓箭：木弓 + 弓弦 + 搭箭 */
+    ctx.strokeStyle = '#b9773c';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath(); ctx.arc(17,0,15,-1.15,1.15); ctx.stroke();
+    ctx.strokeStyle = '#8a5327';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(17,0,15,-1.15,1.15); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(17+15*Math.cos(-1.15), 15*Math.sin(-1.15));
+    ctx.lineTo(17+15*Math.cos(1.15), 15*Math.sin(1.15));
+    ctx.stroke();
+    ctx.fillStyle = '#c98f52';
+    ctx.fillRect(10,-1.3,18,2.6);
+    ctx.fillStyle = '#dff6ff';
+    ctx.beginPath(); ctx.moveTo(30,0); ctx.lineTo(23,3.4); ctx.lineTo(23,-3.4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.chest;
+    ctx.beginPath(); ctx.moveTo(10,0); ctx.lineTo(16,3); ctx.lineTo(13,0); ctx.lineTo(16,-3); ctx.closePath(); ctx.fill();
+  } else {
+    /* 枪：现有连发步枪造型 */
+    ctx.fillStyle = '#3a4668';
+    ctx.beginPath();
+    ctx.moveTo(9,-3.6); ctx.lineTo(27,-3.6); ctx.lineTo(29,-1.2); ctx.lineTo(29,2.2); ctx.lineTo(9,3.6);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#7fe6ff';
+    ctx.fillRect(11,-1,15,2);
+    ctx.fillStyle = '#cfe9ff';
+    ctx.fillRect(26,-2.4,5,4.8);
+    ctx.fillStyle = '#5a6d94';
+    ctx.fillRect(13,3,5,4.5);
+    ctx.strokeStyle = 'rgba(20,30,56,0.8)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(9,-3.6); ctx.lineTo(27,-3.6); ctx.lineTo(29,-1.2); ctx.lineTo(29,2.2); ctx.lineTo(9,3.6);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* 刀光 */
+function drawSlashFx(p){
+  var a = p.slash / 10;
+  var r = 26 + (1-a)*14;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, a*1.25);
+  ctx.strokeStyle = '#dff6ff';
+  ctx.lineWidth = 7*a + 1.6;
+  ctx.beginPath(); ctx.arc(14, -26, r, -1.05, 1.05); ctx.stroke();
+  ctx.strokeStyle = '#7fe6ff';
+  ctx.lineWidth = 2.4*a + 0.8;
+  ctx.beginPath(); ctx.arc(14, -26, r+4, -0.95, 0.95); ctx.stroke();
+  ctx.restore();
 }
 
 function drawEnemies(){
@@ -1826,7 +2030,24 @@ function drawBullets(){
   for(i=0;i<bullets.length;i++){
     b = bullets[i];
     var x = b.x - camX, y = b.y;
-    if(b.kind === 'l'){
+    if(b.kind === 'arrow'){
+      /* 箭矢：拖影 + 木杆 + 箭头 + 尾羽 */
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(b.ang);
+      ctx.strokeStyle = 'rgba(160,235,255,0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(-24,0); ctx.lineTo(-8,0); ctx.stroke();
+      ctx.fillStyle = '#c98f52';
+      ctx.fillRect(-10,-1.4,17,2.8);
+      ctx.fillStyle = '#dff6ff';
+      ctx.beginPath(); ctx.moveTo(10,0); ctx.lineTo(2,3.8); ctx.lineTo(2,-3.8); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#9ef7d4';
+      ctx.beginPath();
+      ctx.moveTo(-10,0); ctx.lineTo(-17,3.6); ctx.lineTo(-13,0); ctx.lineTo(-17,-3.6);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    } else if(b.kind === 'l'){
       ctx.save();
       ctx.translate(x,y);
       ctx.rotate(b.ang);
@@ -1961,15 +2182,29 @@ function drawHUD(){
   while(sc.length < 6) sc = '0' + sc;
   ctx.fillText(sc, 268, 35);
 
-  // 武器
-  var wc = player.weapon==='M' ? '#8ef0c0' : (player.weapon==='S' ? '#ffcf4d' : (player.weapon==='L' ? '#8ad8ff' : '#dbe8f5'));
-  ctx.fillStyle = 'rgba(255,255,255,0.14)';
-  roundRect(466, 10, 150, 28, 12); ctx.fill();
-  ctx.strokeStyle = wc; ctx.lineWidth = 2;
-  roundRect(466, 10, 150, 28, 12); ctx.stroke();
-  ctx.fillStyle = wc;
-  ctx.font = 'bold 15px "Microsoft YaHei",sans-serif';
-  ctx.fillText('WPN ' + player.weapon + ' ' + WEAPON_NAME[player.weapon], 480, 25);
+  // 武器槽：1 刀 / 2 弓箭 / 3 枪
+  var slots = ['knife','bow','gun'];
+  for(var wi=0; wi<slots.length; wi++){
+    var wk = slots[wi];
+    var chipX = 452 + wi*86;
+    var act = player.weapon === wk;
+    var cc = act ? WEAPONS[wk].color : 'rgba(220,238,255,0.55)';
+    ctx.fillStyle = act ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
+    roundRect(chipX, 10, 78, 28, 12); ctx.fill();
+    ctx.strokeStyle = cc;
+    ctx.lineWidth = act ? 2.2 : 1.2;
+    if(act){ ctx.save(); ctx.shadowColor = cc; ctx.shadowBlur = 10; }
+    roundRect(chipX, 10, 78, 28, 12); ctx.stroke();
+    if(act) ctx.restore();
+    ctx.fillStyle = cc;
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 11px "Microsoft YaHei",sans-serif';
+    ctx.fillText(String(wi+1), chipX+8, 25);
+    ctx.font = 'bold 14px "Microsoft YaHei",sans-serif';
+    var wlabel = WEAPONS[wk].name;
+    if(wk === 'gun' && player.gun !== 'N') wlabel = WEAPON_NAME[player.gun];
+    ctx.fillText(wlabel, chipX+22, 25);
+  }
 
   // 右侧提示
   ctx.textAlign = 'right';
@@ -2125,7 +2360,7 @@ function drawTitle(){
   // 主标题（描边 + 渐变 + 光晕）
   var bob = Math.sin(frame*0.04)*4;
   ctx.save();
-  ctx.translate(W/2, 170 + bob);
+  ctx.translate(W/2, 148 + bob);
   ctx.font = 'bold 104px "Microsoft YaHei","PingFang SC",sans-serif';
   // 光晕
   ctx.save();
@@ -2159,31 +2394,125 @@ function drawTitle(){
   // 副标题
   ctx.fillStyle = '#bff3ff';
   ctx.font = 'bold 20px "Courier New",monospace';
-  ctx.fillText('J U N G L E   S T R I K E', W/2, 226);
+  ctx.fillText('J U N G L E   S T R I K E', W/2, 206);
   ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  ctx.font = 'bold 16px "Microsoft YaHei",sans-serif';
-  ctx.fillText('丛 林 突 击   ·   无人 生还 的 第一关', W/2, 252);
+  ctx.font = 'bold 15px "Microsoft YaHei",sans-serif';
+  ctx.fillText('选 一 位 主 角 · 然 后 按 回 车 开 始', W/2, 230);
+
+  // ---- 角色选择（1 / 2 切换） ----
+  var cardW = 208, cardH = 76, cGap = 24;
+  var totalW = cardW*2 + cGap;
+  var cardY = 250;
+  for(var ci=0; ci<2; ci++){
+    var cdef = CHAR_DEFS[ci];
+    var cx0 = W/2 - totalW/2 + ci*(cardW + cGap);
+    var sel = (chosenChar === ci);
+    ctx.save();
+    ctx.fillStyle = sel ? 'rgba(120,220,255,0.22)' : 'rgba(20,38,70,0.48)';
+    roundRect(cx0, cardY, cardW, cardH, 14); ctx.fill();
+    ctx.strokeStyle = sel ? '#7fe6ff' : 'rgba(150,240,255,0.26)';
+    ctx.lineWidth = sel ? 2.6 : 1.6;
+    if(sel){ ctx.shadowColor = '#7fe6ff'; ctx.shadowBlur = 16; }
+    roundRect(cx0, cardY, cardW, cardH, 14); ctx.stroke();
+    ctx.restore();
+
+    drawCharPortrait(cx0 + 44, cardY + cardH/2 + 4, cdef, sel);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = sel ? '#ffffff' : 'rgba(230,248,255,0.70)';
+    ctx.font = 'bold 21px "Microsoft YaHei",sans-serif';
+    ctx.fillText(cdef.name, cx0 + 84, cardY + 26);
+    ctx.fillStyle = sel ? '#bff3ff' : 'rgba(200,232,255,0.50)';
+    ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+    ctx.fillText(cdef.tag, cx0 + 84, cardY + 47);
+    ctx.fillStyle = sel ? '#ffcf4d' : 'rgba(255,207,77,0.42)';
+    ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
+    ctx.fillText('按 ' + cdef.label, cx0 + 84, cardY + 66);
+    if(sel){
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#7fe6ff';
+      ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+      ctx.fillText('已 选', cx0 + cardW - 12, cardY + 17);
+    }
+    ctx.textAlign = 'center';
+  }
 
   // 操作说明面板
   ctx.save();
   ctx.fillStyle = 'rgba(20,38,70,0.55)';
-  roundRect(W/2-330, 276, 660, 92, 16); ctx.fill();
+  roundRect(W/2-336, 338, 672, 64, 16); ctx.fill();
   ctx.strokeStyle = 'rgba(150,240,255,0.42)';
   ctx.lineWidth = 2;
-  roundRect(W/2-330, 276, 660, 92, 16); ctx.stroke();
+  roundRect(W/2-336, 338, 672, 64, 16); ctx.stroke();
   ctx.fillStyle = '#eaf7ff';
-  ctx.font = 'bold 15px "Microsoft YaHei",sans-serif';
-  ctx.fillText('← → 移动      ↑ 抬枪快射      ↓ 蹲下 / 空中朝下射击', W/2, 302);
-  ctx.fillText('K 射击      J / X / 空格 跳跃      P 暂停      M 静音', W/2, 328);
-  ctx.fillStyle = 'rgba(255,255,255,0.60)';
-  ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
-  ctx.fillText('吃补给升级火力：M 机枪 · S 散弹 · L 激光（穿透）　生命无限，倒下即归来', W/2, 352);
+  ctx.font = 'bold 14px "Microsoft YaHei",sans-serif';
+  ctx.fillText('← → 移动    ↑ 抬枪    ↓ 蹲下 / 空中下射    K 攻击    J / X / 空格 跳跃', W/2, 360);
+  ctx.fillText('1 刀 · 2 弓箭 · 3 枪（Q 循环切换）    P 暂停    M 静音    生命无限', W/2, 384);
   ctx.restore();
+
+  // 小头像绘制（角色卡片用）
+  function drawCharPortrait(px, py, cdef, active){
+    var C = cdef.col;
+    ctx.save();
+    ctx.translate(px, py + 26);
+    if(active){
+      var gg = ctx.createRadialGradient(0,-14,2,0,-14,32);
+      gg.addColorStop(0,'rgba(127,230,255,0.38)');
+      gg.addColorStop(1,'rgba(127,230,255,0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(0,-14,32,0,Math.PI*2); ctx.fill();
+    }
+    // 腿
+    ctx.fillStyle = C.pants; ctx.fillRect(-6,-16,5,12); ctx.fillRect(1,-16,5,12);
+    ctx.fillStyle = C.boot;  ctx.fillRect(-7,-5,7,5);   ctx.fillRect(1,-5,7,5);
+    // 身体
+    ctx.fillStyle = C.jacket;     ctx.fillRect(-6,-32,12,16);
+    ctx.fillStyle = C.jacketDark; ctx.fillRect(-6,-32,4,16);
+    ctx.fillStyle = C.collar;     ctx.fillRect(-5,-32,10,3);
+    ctx.fillStyle = C.chest;      ctx.fillRect(1,-28,3,5);
+    // 围巾
+    ctx.fillStyle = C.scarf;
+    ctx.beginPath();
+    ctx.moveTo(-4,-33);
+    ctx.quadraticCurveTo(-15,-35,-18,-28);
+    ctx.lineTo(-13,-31);
+    ctx.quadraticCurveTo(-8,-31,-4,-35);
+    ctx.closePath(); ctx.fill();
+    // 头
+    ctx.fillStyle = C.skin;
+    ctx.beginPath(); ctx.arc(0,-40,7.4,0,Math.PI*2); ctx.fill();
+    // 头发
+    ctx.fillStyle = C.hair;
+    ctx.beginPath();
+    ctx.moveTo(-7.4,-39);
+    ctx.lineTo(-8.6,-47); ctx.lineTo(-4,-44); ctx.lineTo(-3,-50);
+    ctx.lineTo(1,-45); ctx.lineTo(4,-50); ctx.lineTo(6,-44);
+    ctx.lineTo(9.4,-46); ctx.lineTo(7.6,-38);
+    ctx.quadraticCurveTo(1,-42,-7.4,-39);
+    ctx.closePath(); ctx.fill();
+    if(cdef.id === 'lan'){
+      ctx.beginPath();
+      ctx.moveTo(-6,-44);
+      ctx.quadraticCurveTo(-16,-42,-18,-31);
+      ctx.quadraticCurveTo(-11,-36,-5,-38);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = C.hairHi;
+    ctx.beginPath(); ctx.moveTo(-3,-45); ctx.lineTo(0.5,-42); ctx.lineTo(-2,-40); ctx.closePath(); ctx.fill();
+    // 眼
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(3,-39.5,2.6,3,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = C.eye;
+    ctx.beginPath(); ctx.ellipse(3.5,-39.5,1.5,2.2,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(2.7,-41,0.8,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
 
   // 回车开始（键帽 + 呼吸光）
   var blink = 0.62 + 0.38*Math.sin(frame*0.11);
   ctx.save();
-  ctx.translate(W/2, 418);
+  ctx.translate(W/2, 432);
   ctx.globalAlpha = blink;
   ctx.shadowColor = '#7fe6ff';
   ctx.shadowBlur = 22;
@@ -2205,11 +2534,11 @@ function drawTitle(){
   // 提示小字
   ctx.fillStyle = 'rgba(220,240,255,0.55)';
   ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
-  ctx.fillText(touchUI ? 'TAP TO START' : 'PRESS  ENTER  TO  START', W/2, 462);
+  ctx.fillText(touchUI ? 'TAP TO START' : 'PRESS  ENTER  TO  START', W/2, 474);
 
   ctx.fillStyle = 'rgba(255,255,255,0.45)';
   ctx.font = 'bold 12px "Courier New",monospace';
-  ctx.fillText('TOP ' + hiScore, W/2, 492);
+  ctx.fillText('TOP ' + hiScore, W/2, 502);
   ctx.restore();
 }
 
