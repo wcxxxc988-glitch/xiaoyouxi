@@ -200,11 +200,17 @@ var WEAPON_NAME = {N:'普通', M:'机枪', S:'散弹', L:'激光'};
 var chosenChar = 0;
 var CHAR_DEFS = [
   { id:'rin', label:'1', name:'凛', tag:'红夹克 · 均衡型', spd:3.7, jump:12.2,
+    role:'突击前锋 · 均衡',
+    bio:'红夹克的老兵，火力与身法都不偏科。站位稳、落点准，中距离压弹道最可靠，也最敢贴脸挥刀。',
+    perk:{ name:'稳压推进', desc:'横移 3.70 / 起跳 12.20 —— 全项指数平均，落地后立刻能反打。' },
     col:{ jacket:'#ef4650', jacketDark:'#bd2f3c', collar:'#ffeef0', chest:'#79d8f8',
           scarf:'#f9c94a', scarfDark:'#e8a92f', hair:'#3d2a2e', hairHi:'rgba(255,206,168,0.55)',
           pants:'#3a4870', pantsHi:'#566a9c', boot:'#2b2338', skin:'#ffdcc0', eye:'#2b3a7a',
           accent:'#ff7b86' } },
   { id:'lan', label:'2', name:'岚', tag:'蓝风衣 · 敏捷型', spd:4.05, jump:12.9,
+    role:'游击侦察 · 敏捷',
+    bio:'蓝风衣的侦察兵，长发和围巾是先到的风向。起步更快、起跳更高，擅长从侧面穿火线抢高台。',
+    perk:{ name:'疾风身法', desc:'比凛横移快 9%、起跳初速高 6% —— 换位更快，也更容易绕到炮台死角。' },
     col:{ jacket:'#4a86e8', jacketDark:'#2d5aa0', collar:'#eef6ff', chest:'#9ef7d4',
           scarf:'#ffd880', scarfDark:'#f2b94a', hair:'#c2683f', hairHi:'rgba(255,206,158,0.7)',
           pants:'#33405e', pantsHi:'#4f6188', boot:'#2a2136', skin:'#ffe6cf', eye:'#1f6b74',
@@ -294,7 +300,25 @@ window.addEventListener('keydown', function(e){
     return;
   }
   var k = KEYMAP[e.code];
-  if(k){ K[k] = true; e.preventDefault(); }
+  // 移动/攻击键只在游玩中生效，避免在菜单里按 A 之类误触发位移
+  if(k && mode === 'play'){ K[k] = true; e.preventDefault(); }
+  else if(k){ e.preventDefault(); }
+
+  /* —— 角色详情面板：←→ 或 1/2 切换，Esc / Enter / V 返回 —— */
+  if(mode === 'chardetail'){
+    if(e.code==='ArrowLeft' || e.code==='KeyA' || e.code==='Digit1' || e.code==='Numpad1') chosenChar = 0;
+    if(e.code==='ArrowRight' || e.code==='KeyD' || e.code==='Digit2' || e.code==='Numpad2') chosenChar = 1;
+    if(e.code==='Escape' || e.code==='Enter' || e.code==='NumpadEnter' ||
+       e.code==='KeyV' || e.code==='Backspace') mode = 'title';
+    e.preventDefault(); audioInit(); return;
+  }
+  /* —— 成就墙：Esc / Enter / A 返回 —— */
+  if(mode === 'awards'){
+    if(e.code==='Escape' || e.code==='Enter' || e.code==='NumpadEnter' ||
+       e.code==='KeyA' || e.code==='KeyG' || e.code==='Backspace') mode = 'title';
+    e.preventDefault(); audioInit(); return;
+  }
+
   if(e.code==='Enter' || e.code==='NumpadEnter'){
     e.preventDefault();
     // 回车 = 开始 / 重开 / 继续
@@ -306,6 +330,8 @@ window.addEventListener('keydown', function(e){
     if(e.code==='Digit1' || e.code==='Numpad1'){ chosenChar = 0; e.preventDefault(); }
     if(e.code==='Digit2' || e.code==='Numpad2'){ chosenChar = 1; e.preventDefault(); }
     if(e.code==='KeyC'){ chosenChar = 1 - chosenChar; e.preventDefault(); }
+    if(e.code==='KeyV'){ mode = 'chardetail'; e.preventDefault(); }
+    if(e.code==='KeyA' || e.code==='KeyG'){ mode = 'awards'; e.preventDefault(); }
   } else if(mode === 'play' && !paused){
     if(e.code==='Digit1' || e.code==='Numpad1'){ setWeapon('knife'); e.preventDefault(); }
     if(e.code==='Digit2' || e.code==='Numpad2'){ setWeapon('bow'); e.preventDefault(); }
@@ -337,6 +363,18 @@ function toCanvas(e){
   return {x:(e.clientX-r.left)/r.width*W, y:(e.clientY-r.top)/r.height*H};
 }
 function dist(a,b){ var dx=a.x-b.x, dy=a.y-b.y; return Math.sqrt(dx*dx+dy*dy); }
+function inRect(p, r){
+  return !!r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+/* ---- 界面热区（绘制与点击共用同一套坐标） ---- */
+function charCardRect(i){
+  var cw = 208, gap = 24, total = cw*2 + gap;
+  return {x: W/2 - total/2 + i*(cw+gap), y: 250, w: cw, h: 76};
+}
+function awardsBtnRect(){ return {x: W-196, y: 24, w: 160, h: 34}; }
+function backBtnRect(){ return {x: 740, y: 480, w: 150, h: 36}; }
+function detailTabRect(i){ var tw = 110, tg = 10; return {x: 70 + i*(tw+tg), y: 480, w: tw, h: 36}; }
+
 function updateMoveVec(p){
   var dx = p.x - DPAD.x, dy = p.y - DPAD.y;
   K.left = dx < -16; K.right = dx > 16;
@@ -348,8 +386,26 @@ function onDown(e){
   var p = toCanvas(e);
   // 武器库打开时：点某一行＝当场装备，点右上角 ×＝关闭
   if(armoryOpen){ armoryClick(p); return; }
-  if(mode==='title'){
+
+  /* 角色详情面板 */
+  if(mode === 'chardetail'){
+    if(inRect(p, backBtnRect())){ mode = 'title'; SFX.ready(); return; }
+    if(inRect(p, detailTabRect(0))){ chosenChar = 0; SFX.ready(); return; }
+    if(inRect(p, detailTabRect(1))){ chosenChar = 1; SFX.ready(); return; }
+    return;
+  }
+  /* 成就墙 */
+  if(mode === 'awards'){
+    if(inRect(p, backBtnRect())){ mode = 'title'; SFX.ready(); return; }
+    return;
+  }
+  /* 标题页：武器库入口 → 成就墙 → 角色卡 → 其余区域 = 开始 */
+  if(mode === 'title'){
     if(inRect(p, titleArmoryBtn())){ openArmory(); return; }
+    if(inRect(p, awardsBtnRect())){ mode = 'awards'; SFX.ready(); return; }
+    for(var ci=0; ci<CHAR_DEFS.length; ci++){
+      if(inRect(p, charCardRect(ci))){ chosenChar = ci; mode = 'chardetail'; SFX.ready(); return; }
+    }
     startGame(); return;
   }
   if(mode==='gameover' || mode==='win'){
@@ -399,7 +455,7 @@ var player = {
   vx:0, vy:0, onGround:false, facing:1, crouch:false,
   aim:{x:1,y:0}, cooldown:0, invuln:0, alive:true, deathTimer:0,
   lives: Infinity, weapon:'gun', gun:'N', char:0, slash:0, slashDir:1,
-  muzzle:0, mx:0, my:0, walkT:0
+  muzzle:0, mx:0, my:0, walkT:0, noHit:0, _nsec:0
 };
 
 function resetPlayer(){
@@ -411,6 +467,8 @@ function resetPlayer(){
   player.slash = 0; player.slashDir = 1;
   player.muzzle = 0; player.walkT = 0;
   player.lives = Infinity;   // 无限复活
+  player.noHit = 0;          // 无伤连击计时（秒）
+  player._nsec = 0;
 }
 
 /* 切换武器：1 刀 / 2 弓箭 / 3 枪，Q 循环（同时记入武器库的出战选择） */
@@ -438,6 +496,8 @@ function startGame(){
   score = 0; camX = 0; shake = 0; frame = 0; paused = false;
   bullets = []; ebullets = []; enemies = []; pickups = []; parts = []; texts = [];
   boss = null; winTimer = 0; introT = 170;
+  runWeapons = {};            // 本局开过火的武器（成就用）
+  achToasts.length = 0;
   for(var i=0;i<ENEMY_DEFS.length;i++){ ENEMY_DEFS[i].spawned = false; }
   for(var j=0;j<PICKUP_DEFS.length;j++){ PICKUP_DEFS[j].taken = false; }
   resetPlayer();
@@ -483,6 +543,7 @@ function killPlayer(){
   if(!player.alive || player.invuln>0) return;
   player.alive = false;
   player.deathTimer = 66;
+  player.noHit = 0;          // 受伤 → 无伤连击归零
   // 无限复活：不再扣命
   explode(player.x+player.w/2, player.y+player.h/2, 1.4);
   shake = 16;
@@ -500,6 +561,7 @@ function respawn(){
 
 function playerShoot(){
   var p = player;
+  markWeaponFired(p.weapon);
   var ax = p.aim.x, ay = p.aim.y;
   var sx = p.x + p.w/2 + p.facing*3;
   var sy = p.crouch ? p.y + 12 : p.y + 15;
@@ -776,6 +838,7 @@ function spawnFromDefs(){
 }
 function killEnemy(e, idx){
   score += e.pts;
+  countKill();
   addText(e.x+e.w/2, e.y, '+' + e.pts, '#ffe9a3');
   explode(e.x+e.w/2, e.y+e.h/2, e.type==='turret'?1.2:0.9);
   if(e.type==='turret'){ shake = Math.max(shake, 7); SFX.boom(); } else SFX.kill();
@@ -846,6 +909,7 @@ function defeatBoss(){
   if(!boss || boss.dead) return;
   boss.dead = true; boss.deathT = 150; boss.hp = 0;
   score += 5000;
+  achData.bossKills++; checkAchievements(); saveAch();
   addText(boss.x+100, boss.y+120, '+5000', '#ffe9a3');
   shake = 20;
   SFX.boom();
@@ -864,7 +928,11 @@ function updateBoss(){
       shake = Math.max(shake, 8);
     }
     if(b.deathT % 26 === 0) SFX.boom();
-    if(b.deathT <= 0){ mode = 'win'; saveHi(); SFX.win(); }
+    if(b.deathT <= 0){
+      mode = 'win'; saveHi();
+      achData.clears++; checkAchievements(); saveAch();
+      SFX.win();
+    }
     return;
   }
 
@@ -903,6 +971,96 @@ function saveHi(){
   if(score > hiScore){
     hiScore = score;
     try{ localStorage.setItem('contra_hi', String(hiScore)); }catch(e){}
+  }
+  if(score > achData.bestScore){ achData.bestScore = score; }
+  checkAchievements();
+  saveAch();
+}
+
+/* ==================== 成就系统（localStorage 持久化） ==================== */
+var ACH_KEY = 'contra_ach_v1';
+var achToasts = [];        // 解锁飘条
+var runWeapons = {};       // 本局开过火的武器
+
+var ACH_DEFS = [
+  { id:'first_kill',  name:'初战告捷',    desc:'击杀第 1 名敌人',            target:1,     stat:'totalKills',  color:'#59e8ff' },
+  { id:'blade10',     name:'刀锋 · 十连', desc:'用刀累计击杀 10 名敌人',      target:10,    stat:'knifeKills',  color:'#9ef7d4' },
+  { id:'blade50',     name:'刀锋 · 五十', desc:'用刀累计击杀 50 名敌人',      target:50,    stat:'knifeKills',  color:'#9ef7d4' },
+  { id:'slayer100',   name:'百人斩',      desc:'累计击杀 100 名敌人',        target:100,   stat:'totalKills',  color:'#ffd24d' },
+  { id:'boss_down',   name:'炮台克星',    desc:'击破要塞 BOSS 一次',          target:1,     stat:'bossKills',   color:'#ff8426' },
+  { id:'first_clear', name:'首次通关',    desc:'第一次打通关底',              target:1,     stat:'clears',      color:'#ff2a8c' },
+  { id:'nohit30',     name:'无伤 · 30 秒',desc:'单局 30 秒不受伤',            target:30,    stat:'bestNoHit',   color:'#79b8ff', unit:'s' },
+  { id:'nohit90',     name:'无伤 · 90 秒',desc:'单局 90 秒不受伤',            target:90,    stat:'bestNoHit',   color:'#79b8ff', unit:'s' },
+  { id:'score10k',    name:'万分突击',    desc:'单局得分达到 10000',          target:10000, stat:'bestScore',   color:'#ffe08a' },
+  { id:'all_weapons', name:'三器精通',    desc:'一局内刀 / 弓箭 / 枪都开过火', target:3,     stat:'weaponsBest', color:'#b74dff' }
+];
+
+function defaultAch(){
+  return { totalKills:0, knifeKills:0, bossKills:0, clears:0,
+           bestScore:0, bestNoHit:0, weaponsBest:0, unlocked:{} };
+}
+function loadAch(){
+  var d = defaultAch();
+  try{
+    var raw = localStorage.getItem(ACH_KEY);
+    if(raw){
+      var o = JSON.parse(raw);
+      if(o && typeof o === 'object'){
+        for(var k in d){
+          if(typeof d[k] === 'number' && typeof o[k] === 'number') d[k] = o[k];
+        }
+        if(o.unlocked && typeof o.unlocked === 'object') d.unlocked = o.unlocked;
+      }
+    }
+  }catch(e){}
+  if(!d.bestScore && hiScore > 0) d.bestScore = hiScore;   // 兼容旧最高分
+  return d;
+}
+var achData = loadAch();
+
+function saveAch(){
+  try{ localStorage.setItem(ACH_KEY, JSON.stringify(achData)); }catch(e){}
+}
+function achValue(def){
+  var v = achData[def.stat];
+  return typeof v === 'number' ? v : 0;
+}
+function achUnlocked(id){ return !!achData.unlocked[id]; }
+function unlockedCount(){
+  var n = 0;
+  for(var i=0;i<ACH_DEFS.length;i++){ if(achData.unlocked[ACH_DEFS[i].id]) n++; }
+  return n;
+}
+function countKill(){
+  achData.totalKills++;
+  if(player.weapon === 'knife') achData.knifeKills++;
+  checkAchievements();
+}
+function markWeaponFired(w){
+  if(!w) return;
+  if(!runWeapons[w]) runWeapons[w] = 1;
+  var n = 0;
+  for(var k in runWeapons){ if(runWeapons[k]) n++; }
+  if(n > achData.weaponsBest) achData.weaponsBest = n;
+  checkAchievements();
+}
+function checkAchievements(){
+  for(var i=0;i<ACH_DEFS.length;i++){
+    var d = ACH_DEFS[i];
+    if(achData.unlocked[d.id]) continue;
+    if(achValue(d) >= d.target){
+      achData.unlocked[d.id] = Date.now();
+      achToasts.push({name:d.name, color:d.color || '#ffd24d', life:200, max:200});
+      if(achToasts.length > 3) achToasts.shift();
+      SFX.pickup();
+      saveAch();
+    }
+  }
+}
+function updateAchToasts(){
+  for(var i=achToasts.length-1;i>=0;i--){
+    achToasts[i].life--;
+    if(achToasts[i].life <= 0) achToasts.splice(i,1);
   }
 }
 
@@ -958,11 +1116,24 @@ function updateParts(){
 function step(){
   frame++;
   if(shake > 0){ shake *= 0.88; if(shake < 0.3) shake = 0; }
+  updateAchToasts();
 
   if(mode === 'play'){
     if(paused) return;
     getSolids();
     updatePlayer();
+    if(player.alive){
+      // 无伤连击：每秒结算一次，只有受伤才会清零
+      player.noHit += 1/60;
+      var nsec = Math.floor(player.noHit);
+      if(nsec !== player._nsec){          // 每跨过 1 秒跑一次存档判定
+        player._nsec = nsec;
+        if(nsec > achData.bestNoHit) achData.bestNoHit = nsec;
+        if(score > achData.bestScore) achData.bestScore = score;
+        checkAchievements();
+        if(nsec % 15 === 0) saveAch();
+      }
+    }
     if(player.alive){
       var tgt = clamp(player.x - 340, 0, CAM_MAX);
       camX += (tgt - camX) * 0.16;
@@ -979,7 +1150,7 @@ function step(){
     updateParts();
     if(introT > 0) introT--;
     music();
-  } else if(mode === 'title'){
+  } else if(mode === 'title' || mode === 'chardetail' || mode === 'awards'){
     camX = (Math.sin(frame*0.0016)*0.5 + 0.5) * (CAM_MAX*0.25);
     updateParts();
   } else if(mode === 'win' || mode === 'gameover'){
@@ -2477,8 +2648,162 @@ function getScanPattern(){
   return scanPat;
 }
 
-function drawTitle(){
+/* 四角霓虹括号（标题卡 / 档案面板 / 成就卡共用） */
+function corner(x,y,w,h,len,color,lw){
   ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw || 2;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(x, y+len); ctx.lineTo(x, y); ctx.lineTo(x+len, y);
+  ctx.moveTo(x+w-len, y); ctx.lineTo(x+w, y); ctx.lineTo(x+w, y+len);
+  ctx.moveTo(x+w, y+h-len); ctx.lineTo(x+w, y+h); ctx.lineTo(x+w-len, y+h);
+  ctx.moveTo(x+len, y+h); ctx.lineTo(x, y+h); ctx.lineTo(x, y+h-len);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* 角色小头像（标题卡 / 档案面板共用） */
+function drawCharPortrait(px, py, cdef, active){
+  var C = cdef.col;
+  ctx.save();
+  ctx.translate(px, py + 26);
+  // 头像底座光
+  var gg = ctx.createRadialGradient(0,-16,2,0,-16,34);
+  gg.addColorStop(0, active ? 'rgba(255,42,140,0.30)' : 'rgba(60,240,255,0.14)');
+  gg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle = gg;
+  ctx.beginPath(); ctx.arc(0,-16,34,0,Math.PI*2); ctx.fill();
+  if(active){ ctx.shadowColor = 'rgba(255,120,190,0.8)'; ctx.shadowBlur = 12; }
+  // 腿
+  ctx.fillStyle = C.pants; ctx.fillRect(-6,-16,5,12); ctx.fillRect(1,-16,5,12);
+  ctx.fillStyle = C.boot;  ctx.fillRect(-7,-5,7,5);   ctx.fillRect(1,-5,7,5);
+  // 身体
+  ctx.fillStyle = C.jacket;     ctx.fillRect(-6,-32,12,16);
+  ctx.fillStyle = C.jacketDark; ctx.fillRect(-6,-32,4,16);
+  ctx.fillStyle = C.collar;     ctx.fillRect(-5,-32,10,3);
+  ctx.fillStyle = C.chest;      ctx.fillRect(1,-28,3,5);
+  // 围巾
+  ctx.fillStyle = C.scarf;
+  ctx.beginPath();
+  ctx.moveTo(-4,-33);
+  ctx.quadraticCurveTo(-15,-35,-18,-28);
+  ctx.lineTo(-13,-31);
+  ctx.quadraticCurveTo(-8,-31,-4,-35);
+  ctx.closePath(); ctx.fill();
+  // 头
+  ctx.fillStyle = C.skin;
+  ctx.beginPath(); ctx.arc(0,-40,7.4,0,Math.PI*2); ctx.fill();
+  // 头发
+  ctx.fillStyle = C.hair;
+  ctx.beginPath();
+  ctx.moveTo(-7.4,-39);
+  ctx.lineTo(-8.6,-47); ctx.lineTo(-4,-44); ctx.lineTo(-3,-50);
+  ctx.lineTo(1,-45); ctx.lineTo(4,-50); ctx.lineTo(6,-44);
+  ctx.lineTo(9.4,-46); ctx.lineTo(7.6,-38);
+  ctx.quadraticCurveTo(1,-42,-7.4,-39);
+  ctx.closePath(); ctx.fill();
+  if(cdef.id === 'lan'){
+    ctx.beginPath();
+    ctx.moveTo(-6,-44);
+    ctx.quadraticCurveTo(-16,-42,-18,-31);
+    ctx.quadraticCurveTo(-11,-36,-5,-38);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = C.hairHi;
+  ctx.beginPath(); ctx.moveTo(-3,-45); ctx.lineTo(0.5,-42); ctx.lineTo(-2,-40); ctx.closePath(); ctx.fill();
+  // 眼
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.ellipse(3,-39.5,2.6,3,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = C.eye;
+  ctx.beginPath(); ctx.ellipse(3.5,-39.5,1.5,2.2,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(2.7,-41,0.8,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+/* 赛博朋克面板：深色底 + 卡内扫描线 + 霓虹描边 */
+function neonPanel(x,y,w,h,r,accent,glow){
+  ctx.save();
+  var g = ctx.createLinearGradient(x,y,x,y+h);
+  g.addColorStop(0,'rgba(14,9,30,0.94)');
+  g.addColorStop(1,'rgba(6,4,16,0.96)');
+  ctx.fillStyle = g;
+  roundRect(x,y,w,h,r||4); ctx.fill();
+  ctx.save();
+  roundRect(x,y,w,h,r||4); ctx.clip();
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = getScanPattern();
+  ctx.fillRect(x,y,w,h);
+  ctx.restore();
+  ctx.strokeStyle = accent || 'rgba(90,240,255,0.42)';
+  ctx.lineWidth = 1.4;
+  ctx.shadowColor = accent || 'rgba(90,240,255,0.7)';
+  ctx.shadowBlur = (glow === undefined) ? 9 : glow;
+  roundRect(x,y,w,h,r||4); ctx.stroke();
+  ctx.restore();
+}
+
+/* 中英混排自动换行（按当前 font 测量） */
+function wrapLines(text, maxW, maxLines){
+  var out = [], line = '';
+  for(var i=0;i<text.length;i++){
+    var ch = text.charAt(i);
+    if(ch === '\n'){ out.push(line); line = ''; continue; }
+    if(ctx.measureText(line + ch).width > maxW && line){
+      out.push(line); line = ch;
+      if(maxLines && out.length >= maxLines) break;
+    } else {
+      line += ch;
+    }
+  }
+  if(!maxLines || out.length < maxLines){
+    if(line) out.push(line);
+  } else if(line){
+    out[maxLines-1] = out[maxLines-1].substring(0, Math.max(1, out[maxLines-1].length - 1)) + '…';
+  }
+  return out;
+}
+
+/* 霓虹数值条 */
+function statBar(x, y, w, ratio, color, label, valueTxt){
+  ratio = clamp(ratio, 0, 1);
+  ctx.save();
+  ctx.fillStyle = 'rgba(150,220,255,0.72)';
+  ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, x, y - 11);
+  ctx.fillStyle = 'rgba(10,6,22,0.9)';
+  roundRect(x, y, w, 10, 2); ctx.fill();
+  ctx.fillStyle = 'rgba(90,240,255,0.10)';
+  roundRect(x, y, w, 10, 2); ctx.fill();
+  var g = ctx.createLinearGradient(x, 0, x + w, 0);
+  g.addColorStop(0, color);
+  g.addColorStop(1, 'rgba(255,255,255,0.92)');
+  ctx.fillStyle = g;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 10;
+  roundRect(x, y, Math.max(3, w*ratio), 10, 2); ctx.fill();
+  ctx.shadowBlur = 0;
+  // 刻度
+  ctx.strokeStyle = 'rgba(6,4,16,0.85)';
+  ctx.lineWidth = 1;
+  for(var i=1;i<10;i++){
+    var tx = x + w*i/10;
+    ctx.beginPath(); ctx.moveTo(tx, y); ctx.lineTo(tx, y+10); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(90,240,255,0.35)';
+  roundRect(x, y, w, 10, 2); ctx.stroke();
+  ctx.fillStyle = '#eafcff';
+  ctx.font = 'bold 13px "Courier New",monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(valueTxt, x + w + 62, y + 6);
+  ctx.restore();
+}
+
+/* 赛博朋克底景：标题页 / 角色档案 / 成就墙共用（霓虹楼群 + 透视网格 + 扫描线） */
+function drawNeonBackdrop(){
   // 深夜底色
   var bg = ctx.createLinearGradient(0,0,0,H);
   bg.addColorStop(0,'#04020e');
@@ -2560,6 +2885,11 @@ function drawTitle(){
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+}
+
+function drawTitle(){
+  ctx.save();
+  drawNeonBackdrop();
 
   // ================= 主标题 =================
   var bob = Math.sin(frame*0.04)*3;
@@ -2615,23 +2945,7 @@ function drawTitle(){
   ctx.restore();
   ctx.fillStyle = 'rgba(255,208,236,0.70)';
   ctx.font = 'bold 14px "Microsoft YaHei",sans-serif';
-  ctx.fillText('选 一 位 主 角 · 然 后 按 回 车 启 动', W/2, 228);
-
-  // 四角括号
-  function corner(x,y,w,h,len,color,lw){
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lw || 2;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.moveTo(x, y+len); ctx.lineTo(x, y); ctx.lineTo(x+len, y);
-    ctx.moveTo(x+w-len, y); ctx.lineTo(x+w, y); ctx.lineTo(x+w, y+len);
-    ctx.moveTo(x+w, y+h-len); ctx.lineTo(x+w, y+h); ctx.lineTo(x+w-len, y+h);
-    ctx.moveTo(x+len, y+h); ctx.lineTo(x, y+h); ctx.lineTo(x, y+h-len);
-    ctx.stroke();
-    ctx.restore();
-  }
+  ctx.fillText('点 角 色 卡 查 看 档 案 · 按 回 车 启 动', W/2, 228);
 
   // ================= 角色选择卡 =================
   var cardW = 208, cardH = 76, cGap = 24;
@@ -2686,6 +3000,13 @@ function drawTitle(){
     ctx.fillStyle = sel ? '#ffcf4d' : 'rgba(255,207,77,0.40)';
     ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
     ctx.fillText('按 ' + cdef.label, cx0 + 84, cardY + 66);
+    // 右下角「查看档案」提示
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = sel ? 'rgba(89,232,255,0.95)' : 'rgba(90,240,255,0.42)';
+    ctx.font = 'bold 10px "Courier New",monospace';
+    ctx.fillText('档案 ›', cx0 + cardW - 12, cardY + cardH - 12);
+    ctx.restore();
     if(sel){
       ctx.textAlign = 'right';
       ctx.save();
@@ -2720,71 +3041,38 @@ function drawTitle(){
   ctx.restore();
   corner(W/2-338, 336, 676, 68, 14, 'rgba(255,42,140,0.85)', 2);
 
+  // ================= 成就墙入口（右上角） =================
+  var ab = awardsBtnRect();
+  ctx.save();
+  var abg = ctx.createLinearGradient(ab.x, ab.y, ab.x, ab.y+ab.h);
+  abg.addColorStop(0,'rgba(255,42,140,0.16)');
+  abg.addColorStop(1,'rgba(60,240,255,0.10)');
+  ctx.fillStyle = abg;
+  roundRect(ab.x, ab.y, ab.w, ab.h, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,77,0.86)';
+  ctx.lineWidth = 1.6;
+  ctx.shadowColor = '#ffd24d';
+  ctx.shadowBlur = 14;
+  roundRect(ab.x, ab.y, ab.w, ab.h, 4); ctx.stroke();
+  ctx.shadowBlur = 0;
+  corner(ab.x-2, ab.y-2, ab.w+4, ab.h+4, 9, 'rgba(255,214,77,0.75)', 1.6);
+  ctx.fillStyle = '#ffe9a3';
+  ctx.font = 'bold 14px "Microsoft YaHei",sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('成 就 墙', ab.x + 16, ab.y + ab.h/2 + 1);
+  ctx.fillStyle = 'rgba(255,233,163,0.72)';
+  ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('A  ' + unlockedCount() + '/' + ACH_DEFS.length, ab.x + ab.w - 14, ab.y + ab.h/2 + 1);
+  ctx.restore();
+  ctx.textAlign = 'center';
+
 
   ctx.fillStyle = '#d8f8ff';
   ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
   ctx.fillText('← → 移动    ↑ 抬枪    ↓ 蹲下 / 空中下射    K 攻击    J / X / 空格 跳跃', W/2, 362);
   ctx.fillStyle = '#ffb8dc';
   ctx.fillText('1 刀 · 2 弓箭 · 3 枪（Q 切换）  B 武器库  P 暂停  M 静音  生命无限', W/2, 386);
-
-  // ================= 角色小头像 =================
-  function drawCharPortrait(px, py, cdef, active){
-    var C = cdef.col;
-    ctx.save();
-    ctx.translate(px, py + 26);
-    // 头像底座光
-    var gg = ctx.createRadialGradient(0,-16,2,0,-16,34);
-    gg.addColorStop(0, active ? 'rgba(255,42,140,0.30)' : 'rgba(60,240,255,0.14)');
-    gg.addColorStop(1,'rgba(0,0,0,0)');
-    ctx.fillStyle = gg;
-    ctx.beginPath(); ctx.arc(0,-16,34,0,Math.PI*2); ctx.fill();
-    if(active){ ctx.shadowColor = 'rgba(255,120,190,0.8)'; ctx.shadowBlur = 12; }
-    // 腿
-    ctx.fillStyle = C.pants; ctx.fillRect(-6,-16,5,12); ctx.fillRect(1,-16,5,12);
-    ctx.fillStyle = C.boot;  ctx.fillRect(-7,-5,7,5);   ctx.fillRect(1,-5,7,5);
-    // 身体
-    ctx.fillStyle = C.jacket;     ctx.fillRect(-6,-32,12,16);
-    ctx.fillStyle = C.jacketDark; ctx.fillRect(-6,-32,4,16);
-    ctx.fillStyle = C.collar;     ctx.fillRect(-5,-32,10,3);
-    ctx.fillStyle = C.chest;      ctx.fillRect(1,-28,3,5);
-    // 围巾
-    ctx.fillStyle = C.scarf;
-    ctx.beginPath();
-    ctx.moveTo(-4,-33);
-    ctx.quadraticCurveTo(-15,-35,-18,-28);
-    ctx.lineTo(-13,-31);
-    ctx.quadraticCurveTo(-8,-31,-4,-35);
-    ctx.closePath(); ctx.fill();
-    // 头
-    ctx.fillStyle = C.skin;
-    ctx.beginPath(); ctx.arc(0,-40,7.4,0,Math.PI*2); ctx.fill();
-    // 头发
-    ctx.fillStyle = C.hair;
-    ctx.beginPath();
-    ctx.moveTo(-7.4,-39);
-    ctx.lineTo(-8.6,-47); ctx.lineTo(-4,-44); ctx.lineTo(-3,-50);
-    ctx.lineTo(1,-45); ctx.lineTo(4,-50); ctx.lineTo(6,-44);
-    ctx.lineTo(9.4,-46); ctx.lineTo(7.6,-38);
-    ctx.quadraticCurveTo(1,-42,-7.4,-39);
-    ctx.closePath(); ctx.fill();
-    if(cdef.id === 'lan'){
-      ctx.beginPath();
-      ctx.moveTo(-6,-44);
-      ctx.quadraticCurveTo(-16,-42,-18,-31);
-      ctx.quadraticCurveTo(-11,-36,-5,-38);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.fillStyle = C.hairHi;
-    ctx.beginPath(); ctx.moveTo(-3,-45); ctx.lineTo(0.5,-42); ctx.lineTo(-2,-40); ctx.closePath(); ctx.fill();
-    // 眼
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.ellipse(3,-39.5,2.6,3,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = C.eye;
-    ctx.beginPath(); ctx.ellipse(3.5,-39.5,1.5,2.2,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(2.7,-41,0.8,0,Math.PI*2); ctx.fill();
-    ctx.restore();
-  }
 
   // ================= 回车启动按钮 =================
   var blink = 0.80 + 0.20*Math.sin(frame*0.11);
@@ -2822,7 +3110,7 @@ function drawTitle(){
   ctx.save();
   ctx.fillStyle = 'rgba(255,42,140,0.75)';
   ctx.font = 'bold 12px "Courier New",monospace';
-  ctx.fillText('TOP ' + hiScore + '   //   NEO-JUNGLE 2087', W/2, 502);
+  ctx.fillText('TOP ' + hiScore + '   //   NEO-JUNGLE 2087', W/2, 500);
   ctx.restore();
 
   // ================= 武器库入口（右上角霓虹芯片） =================
@@ -2848,15 +3136,22 @@ function drawTitle(){
   ctx.fillText('[B]', ab.x + ab.w*0.83, ab.y + ab.h/2 + 1);
   ctx.restore();
 
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,233,163,0.62)';
+  ctx.font = 'bold 11px "Microsoft YaHei",sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('点角色卡 / V 看档案    B 武器库    A 成就墙', W/2, 520);
+  ctx.restore();
+
   ctx.restore();
 }
 
 /* ==================== 武器库（标题页 / 暂停中均可打开） ==================== */
 var ARMORY = { x:96, y:46, w:768, h:428, rowX:128, rowY:140, rowW:704, rowH:86, rowGap:10 };
-function titleArmoryBtn(){ return {x:W-214, y:24, w:178, h:34}; }
+function titleArmoryBtn(){ return {x:W-392, y:24, w:178, h:34}; }
 function pauseArmoryBtn(){ return {x:W/2-132, y:H/2+30, w:264, h:38}; }
 function armoryCloseBtn(){ return {x:ARMORY.x+ARMORY.w-50, y:ARMORY.y+13, w:34, h:26}; }
-function inRect(p, r){ return p.x >= r.x && p.x <= r.x+r.w && p.y >= r.y && p.y <= r.y+r.h; }
 
 function openArmory(){
   armoryOpen = true;
@@ -3150,7 +3445,363 @@ function drawArmory(){
   ctx.textBaseline = 'middle';
   ctx.fillText('×', cb.x+cb.w/2, cb.y+cb.h/2+1);
   ctx.restore();
+}
+/* ==================== 角色档案面板 ==================== */
+function drawKeyButton(r, label, active){
+  ctx.save();
+  if(active){
+    var g = ctx.createLinearGradient(r.x, r.y, r.x, r.y+r.h);
+    g.addColorStop(0,'rgba(255,42,140,0.30)');
+    g.addColorStop(1,'rgba(60,240,255,0.16)');
+    ctx.fillStyle = g;
+    roundRect(r.x, r.y, r.w, r.h, 4); ctx.fill();
+    ctx.strokeStyle = '#ff2a8c';
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = '#ff2a8c';
+    ctx.shadowBlur = 14;
+    roundRect(r.x, r.y, r.w, r.h, 4); ctx.stroke();
+  } else {
+    ctx.fillStyle = 'rgba(10,7,24,0.86)';
+    roundRect(r.x, r.y, r.w, r.h, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(90,240,255,0.38)';
+    ctx.lineWidth = 1.2;
+    ctx.shadowColor = 'rgba(90,240,255,0.6)';
+    ctx.shadowBlur = 7;
+    roundRect(r.x, r.y, r.w, r.h, 4); ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = active ? '#ffffff' : 'rgba(196,240,255,0.78)';
+  ctx.font = 'bold 14px "Microsoft YaHei",sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, r.x + r.w/2, r.y + r.h/2 + 1);
+  ctx.restore();
+}
 
+function drawCharDetail(){
+  ctx.save();
+  drawNeonBackdrop();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  var cdef = CHAR_DEFS[chosenChar];
+  var C = cdef.col;
+
+  // 顶部文件标签
+  ctx.save();
+  ctx.shadowColor = '#59e8ff';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#59e8ff';
+  ctx.font = 'bold 13px "Courier New",monospace';
+  ctx.fillText('> OPERATIVE_FILE // 角色档案 // ' + cdef.id.toUpperCase(), W/2, 44);
+  ctx.restore();
+
+  // 主面板
+  var px = 60, py = 66, pw = 840, ph = 396;
+  neonPanel(px, py, pw, ph, 6, 'rgba(90,240,255,0.50)', 10);
+  corner(px-2, py-2, pw+4, ph+4, 18, '#ff2a8c', 2);
+
+  // ---------- 左：立绘卡 ----------
+  var lx = 84, ly = 92, lw = 232, lh = 344;
+  neonPanel(lx, ly, lw, lh, 4, chosenChar ? 'rgba(121,184,255,0.65)' : 'rgba(255,123,134,0.65)', 9);
+  // 立绘背后的径向光
+  var lg = ctx.createRadialGradient(lx+lw/2, ly+150, 6, lx+lw/2, ly+150, 130);
+  lg.addColorStop(0, chosenChar ? 'rgba(121,184,255,0.24)' : 'rgba(255,123,134,0.24)');
+  lg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(lx, ly, lw, lh);
+  ctx.save();
+  ctx.translate(lx + lw/2, ly + 150);
+  ctx.scale(2.4, 2.4);
+  drawCharPortrait(0, 0, cdef, true);
+  ctx.restore();
+
+  ctx.save();
+  ctx.shadowColor = C.accent;
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 32px "Microsoft YaHei",sans-serif';
+  ctx.fillText(cdef.name, lx + lw/2, 332);
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,168,214,0.85)';
+  ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+  ctx.fillText(cdef.tag, lx + lw/2, 360);
+  ctx.fillStyle = 'rgba(150,220,255,0.55)';
+  ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.fillText('ID // ' + cdef.id.toUpperCase() + '-' + ('0' + (chosenChar+1)), lx + lw/2, 384);
+
+  // 当前选择徽标
+  var bgY = 404, bgW = 132, bgH = 24, bgX = lx + lw/2 - bgW/2;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,42,140,0.16)';
+  roundRect(bgX, bgY, bgW, bgH, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,42,140,0.75)';
+  ctx.lineWidth = 1.2;
+  ctx.shadowColor = '#ff2a8c';
+  ctx.shadowBlur = 10;
+  roundRect(bgX, bgY, bgW, bgH, 12); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(255,190,220,0.95)';
+  ctx.font = 'bold 11px "Microsoft YaHei",sans-serif';
+  ctx.fillText('当前出战角色', lx + lw/2, bgY + bgH/2 + 1);
+  ctx.restore();
+
+  // ---------- 右：数据区 ----------
+  var rx = 346, rw = 520;
+  ctx.strokeStyle = 'rgba(90,240,255,0.20)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(330, 96); ctx.lineTo(330, 432); ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(90,240,255,0.75)';
+  ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.fillText('ROLE // 定位', rx, 104);
+
+  ctx.save();
+  ctx.shadowColor = '#59e8ff';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#eafcff';
+  ctx.font = 'bold 26px "Microsoft YaHei",sans-serif';
+  ctx.fillText(cdef.role, rx, 136);
+  ctx.restore();
+
+  ctx.fillStyle = 'rgba(216,248,255,0.86)';
+  ctx.font = '13px "Microsoft YaHei",sans-serif';
+  var bl = wrapLines(cdef.bio, rw - 12, 3);
+  for(var bi=0; bi<bl.length; bi++) ctx.fillText(bl[bi], rx, 172 + bi*22);
+
+  ctx.strokeStyle = 'rgba(90,240,255,0.18)';
+  ctx.beginPath(); ctx.moveTo(rx, 236); ctx.lineTo(rx + rw - 12, 236); ctx.stroke();
+
+  // 速度 / 跳跃
+  statBar(rx, 274, 292, (cdef.spd - 3.3) / (4.2 - 3.3), C.accent, '速度 SPEED', cdef.spd.toFixed(2));
+  statBar(rx, 326, 292, (cdef.jump - 11.5) / (13.2 - 11.5), '#9ef7d4', '跳跃 JUMP', cdef.jump.toFixed(2));
+
+  ctx.strokeStyle = 'rgba(90,240,255,0.18)';
+  ctx.beginPath(); ctx.moveTo(rx, 352); ctx.lineTo(rx + rw - 12, 352); ctx.stroke();
+
+  // 专属特点
+  ctx.fillStyle = 'rgba(255,207,77,0.88)';
+  ctx.font = 'bold 11px "Courier New",monospace';
+  ctx.fillText('PERK // 专属特点', rx, 370);
+
+  ctx.save();
+  ctx.shadowColor = C.accent;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = C.accent;
+  ctx.font = 'bold 18px "Microsoft YaHei",sans-serif';
+  ctx.fillText(cdef.perk.name, rx, 396);
+  ctx.restore();
+
+  ctx.fillStyle = 'rgba(230,250,255,0.80)';
+  ctx.font = '12.5px "Microsoft YaHei",sans-serif';
+  var pl = wrapLines(cdef.perk.desc, rw - 20, 2);
+  for(var pi=0; pi<pl.length; pi++) ctx.fillText(pl[pi], rx, 418 + pi*18);
+
+  // ---------- 底部：角色切换 + 返回 ----------
+  ctx.textAlign = 'center';
+  for(var ti=0; ti<CHAR_DEFS.length; ti++){
+    drawKeyButton(detailTabRect(ti), CHAR_DEFS[ti].label + '  ' + CHAR_DEFS[ti].name, chosenChar === ti);
+  }
+  ctx.fillStyle = 'rgba(150,220,255,0.60)';
+  ctx.font = 'bold 11px "Microsoft YaHei",sans-serif';
+  ctx.fillText('← →  /  1 2  切换角色', 520, 498);
+  drawKeyButton(backBtnRect(), '返 回  ESC', false);
+
+  ctx.restore();
+}
+
+/* ==================== 成就墙 ==================== */
+function fmtAchDate(ts){
+  try{
+    var d = new Date(ts);
+    var m = d.getMonth() + 1, dd = d.getDate();
+    return (m<10?'0':'') + m + '.' + (dd<10?'0':'') + dd;
+  }catch(e){ return ''; }
+}
+
+function drawAchDiamond(cx, cy, r, color, on){
+  ctx.save();
+  if(on){ ctx.shadowColor = color; ctx.shadowBlur = 12; }
+  ctx.strokeStyle = on ? color : 'rgba(120,150,180,0.45)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r*0.72, cy);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r*0.72, cy);
+  ctx.closePath();
+  ctx.stroke();
+  if(on){
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r*0.72, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r*0.72, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLockIcon(x, y, color){
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y - 3, 3.4, Math.PI, 0);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  roundRect(x - 4.5, y - 3, 9, 7.5, 1.5);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAwards(){
+  ctx.save();
+  drawNeonBackdrop();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  var total = ACH_DEFS.length, un = unlockedCount();
+
+  // 标题（RGB 色差）
+  ctx.font = 'bold 46px "Microsoft YaHei","PingFang SC",sans-serif';
+  ctx.save(); ctx.shadowColor = '#ff2a8c'; ctx.shadowBlur = 12;
+  ctx.fillStyle = 'rgba(255,42,140,0.80)'; ctx.fillText('成就墙', W/2 - 3, 60); ctx.restore();
+  ctx.save(); ctx.shadowColor = '#3cf0ff'; ctx.shadowBlur = 12;
+  ctx.fillStyle = 'rgba(60,240,255,0.78)'; ctx.fillText('成就墙', W/2 + 3, 60); ctx.restore();
+  var tg = ctx.createLinearGradient(0, 26, 0, 84);
+  tg.addColorStop(0,'#ffffff');
+  tg.addColorStop(0.5,'#ccfbff');
+  tg.addColorStop(1,'#b74dff');
+  ctx.save(); ctx.shadowColor = '#59e8ff'; ctx.shadowBlur = 10;
+  ctx.fillStyle = tg; ctx.fillText('成就墙', W/2, 60); ctx.restore();
+
+  ctx.fillStyle = '#59e8ff';
+  ctx.font = 'bold 12px "Courier New",monospace';
+  ctx.fillText('[ ACHIEVEMENT_WALL // UNLOCKED ' + un + ' / ' + total + ' ]', W/2, 90);
+
+  // ---------- 统计条 ----------
+  var sy = 108, sh = 44, sx = 62, sw = 836;
+  neonPanel(sx, sy, sw, sh, 4, 'rgba(90,240,255,0.35)', 6);
+  var stats = [
+    ['通关次数', achData.clears],
+    ['最高分', achData.bestScore],
+    ['累计击杀', achData.totalKills],
+    ['刀锋击杀', achData.knifeKills],
+    ['BOSS 击破', achData.bossKills]
+  ];
+  var cw = sw / stats.length;
+  for(var si=0; si<stats.length; si++){
+    var ccx = sx + cw*si + cw/2;
+    ctx.fillStyle = 'rgba(150,220,255,0.55)';
+    ctx.font = 'bold 10px "Microsoft YaHei",sans-serif';
+    ctx.fillText(stats[si][0], ccx, sy + 14);
+    ctx.save();
+    ctx.shadowColor = '#59e8ff';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = '#eafcff';
+    ctx.font = 'bold 17px "Courier New",monospace';
+    ctx.fillText(String(stats[si][1]), ccx, sy + 32);
+    ctx.restore();
+    if(si > 0){
+      ctx.strokeStyle = 'rgba(90,240,255,0.16)';
+      ctx.beginPath();
+      ctx.moveTo(sx + cw*si, sy + 10);
+      ctx.lineTo(sx + cw*si, sy + sh - 10);
+      ctx.stroke();
+    }
+  }
+
+  // ---------- 成就卡网格 5 x 2 ----------
+  var gx0 = 62, gy0 = 170, gw = 160, gh = 118, gg = 9, rgap = 16;
+  for(var i=0; i<ACH_DEFS.length; i++){
+    var def = ACH_DEFS[i];
+    var on = achUnlocked(def.id);
+    var col = i % 5, row = Math.floor(i / 5);
+    var x = gx0 + col*(gw+gg), y = gy0 + row*(gh+rgap);
+
+    neonPanel(x, y, gw, gh, 4, on ? def.color : 'rgba(90,240,255,0.18)', on ? 12 : 0);
+    if(on) corner(x-2, y-2, gw+4, gh+4, 10, def.color, 1.6);
+
+    drawAchDiamond(x + 18, y + 20, 8, def.color, on);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = on ? '#ffffff' : 'rgba(190,225,245,0.50)';
+    ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
+    ctx.fillText(def.name, x + 32, y + 20);
+
+    ctx.fillStyle = on ? 'rgba(226,248,255,0.82)' : 'rgba(150,190,215,0.40)';
+    ctx.font = '10.5px "Microsoft YaHei",sans-serif';
+    var dl = wrapLines(def.desc, gw - 24, 2);
+    for(var di=0; di<dl.length; di++) ctx.fillText(dl[di], x + 12, y + 44 + di*15);
+
+    if(on){
+      ctx.fillStyle = def.color;
+      ctx.font = 'bold 9.5px "Courier New",monospace';
+      ctx.fillText('UNLOCKED', x + 12, y + gh - 10);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(200,240,255,0.45)';
+      ctx.fillText(fmtAchDate(achData.unlocked[def.id]), x + gw - 12, y + gh - 10);
+    } else {
+      drawLockIcon(x + 18, y + gh - 12, 'rgba(140,175,205,0.55)');
+      var val = achValue(def), ratio = clamp(val / def.target, 0, 1);
+      ctx.fillStyle = 'rgba(10,6,22,0.9)';
+      roundRect(x + 32, y + gh - 17, gw - 44, 6, 2); ctx.fill();
+      ctx.fillStyle = 'rgba(120,160,190,0.55)';
+      roundRect(x + 32, y + gh - 17, (gw - 44)*ratio, 6, 2); ctx.fill();
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(150,190,215,0.55)';
+      ctx.font = 'bold 9px "Courier New",monospace';
+      var unit = def.unit || '';
+      ctx.fillText(Math.min(val, def.target) + '/' + def.target + unit, x + gw - 12, y + gh - 26);
+    }
+    ctx.textAlign = 'center';
+  }
+
+  // ---------- 底部 ----------
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(150,220,255,0.60)';
+  ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+  ctx.fillText('已解锁 ' + un + ' / ' + total + '  ·  进度存在本机浏览器（localStorage）', 62, 498);
+  ctx.textAlign = 'center';
+  drawKeyButton(backBtnRect(), '返 回  ESC', false);
+
+  ctx.restore();
+}
+
+/* 成就解锁飘条（游戏中 / 标题页都会显示） */
+function drawAchToasts(){
+  if(!achToasts.length) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for(var i=0;i<achToasts.length;i++){
+    var t = achToasts[i];
+    var a = t.life > 176 ? (200 - t.life) / 24 : Math.min(1, t.life / 30);
+    a = clamp(a, 0, 1);
+    var y = 92 + i*42;
+    var label = '★ 成就解锁 · ' + t.name;
+    ctx.font = 'bold 13px "Microsoft YaHei",sans-serif';
+    var tw = ctx.measureText(label).width;
+    var bw = tw + 46, bx = W/2 - bw/2;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(6,4,14,0.94)';
+    roundRect(bx, y - 17, bw, 34, 4); ctx.fill();
+    ctx.strokeStyle = t.color;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = t.color;
+    ctx.shadowBlur = 16;
+    roundRect(bx, y - 17, bw, 34, 4); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    roundRect(bx + 4, y - 13, bw - 8, 26, 3); ctx.fill();
+    ctx.fillStyle = '#fff7dc';
+    ctx.fillText(label, W/2, y + 1);
+  }
   ctx.restore();
 }
 
@@ -3244,13 +3895,13 @@ function render(){
   ctx.save();
   ctx.translate(sx, sy);
 
-  if(mode === 'title'){
-    // 标题界面：静态布景
-    drawWorld();
-    drawForeground();
-    drawPickups();
+  if(mode === 'title' || mode === 'chardetail' || mode === 'awards'){
+    // 标题 / 角色档案 / 成就墙：赛博朋克布景（底景由各页面自己铺满）
     ctx.restore();
-    drawTitle();
+    if(mode === 'title') drawTitle();
+    else if(mode === 'chardetail') drawCharDetail();
+    else drawAwards();
+    drawAchToasts();
     if(armoryOpen) drawArmory();
     return;
   }
@@ -3271,6 +3922,7 @@ function render(){
     drawTouchUI();
   }
   if(mode === 'gameover' || mode === 'win' || (paused && mode === 'play')) drawOverlay();
+  drawAchToasts();
   if(armoryOpen) drawArmory();
 }
 
